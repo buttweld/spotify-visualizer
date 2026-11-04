@@ -2,6 +2,16 @@
 
 This file records the intended behavior and implementation details for future changes. Read it before changing audio, display transitions, KMS rendering, or Google Photos storage. [README.md](README.md) covers installation, normal use, and Google API setup; `requirements.txt` lists Python dependencies.
 
+## README maintenance
+
+- Preserve the README's simple, practical style. Keep feature descriptions, controls, configuration summaries and other informative sections short and easy to scan.
+- Keep installation, setup and update instructions explicit and detailed enough to follow on a fresh Pi. Include prerequisites, exact commands, file paths, settings to add or uncomment, service permissions, restart order and a short verification step where needed. Do not shorten away steps required to enable a feature, such as setting `LIBRESPOT_ONEVENT` after installing its hook.
+- Keep implementation details, event flows, edge cases, extended diagnostics and advanced configuration in this file. Link to the relevant section instead of repeating those details in the README. Avoid growing the README with the history of individual fixes.
+- Document an update path that works from a fresh Git clone. `scripts/sync_to_rpi.sh` is an optional, Git-ignored local helper, not a distributed project script or prerequisite. Do not assume it exists or promise its behavior in public setup instructions. When describing source transfers, explicitly exclude credentials, tokens, caches and compiled binaries.
+- Treat `visualizer/config.py` as the source of truth for current defaults. When defaults change, update the README's configuration summary, control increments and examples, plus the configuration reference here. Check rendering resolution separately from physical HDMI resolution, and keep idle timeout separate from slideshow interval.
+- Current documented defaults are **480 × 270** for spectrum/lyrics, **1920 × 1080** for HDMI/Idle/photos, **0 ms** fallback lyrics delay, **50 ms** lyric-delay adjustments, **120 seconds** idle timeout and **30 seconds** slideshow interval. These values must follow future config changes rather than becoming a second source of truth.
+- For documentation-only changes, check consistency with configuration and Markdown formatting; do not add or run application tests solely for wording changes.
+
 ## Accepted baseline
 
 - Raspberry Pi Zero 2 W, Raspberry Pi OS Lite, HDMI audio and display, no desktop.
@@ -15,7 +25,7 @@ The TV's IR remote reaches the Pi through **HDMI-CEC**. Enable CEC on the TV and
 
 | Event | Display behavior |
 | --- | --- |
-| Startup | Idle QR screen, with a full 30-second timeout. |
+| Startup | Idle QR screen, with a full 120-second timeout. |
 | Playback starts while Idle is visible | Switch to Spectrum. |
 | Spectrum has no non-silent PCM for `IDLE_TIMEOUT` | Switch to Google Photos. |
 | Idle stays visible for `IDLE_TIMEOUT` | Switch to Google Photos, including when Idle was selected manually during playback. |
@@ -27,14 +37,38 @@ Playback detection uses PCM activity rather than a Spotify account API. A silenc
 | Button | Idle / Spectrum | Google Photos |
 | --- | --- | --- |
 | OK / Select | Next screen | Next screen |
-| Left | No action | Previous photo, wrapping to the end |
-| Right | No action | Next photo, wrapping to the start |
+| Left | Decrease lyrics delay by 50 ms (earlier) | Previous photo, wrapping to the end |
+| Right | Increase lyrics delay by 50 ms (later) | Next photo, wrapping to the start |
 | Up | Increase spectrum delay by 20 ms | Increase photo interval by 5 seconds |
 | Down | Decrease spectrum delay by 20 ms | Decrease photo interval by 5 seconds, minimum 5 seconds |
 
-Spectrum delay ranges from 0–2000 ms and affects only the animation. `Delay: +300 ms` appears for two seconds after adjustment. The slideshow defaults to **30 seconds**. Changing the interval shows `Interval: 30 s` at the top left for **two seconds**; each adjustment restarts the label timer. The label is hidden during ordinary playback and startup. Photo navigation and interval adjustments restart the photo timer. Held-button repeats are ignored. Delay and interval adjustments reset to configured defaults on application restart.
+Spectrum delay ranges from 0–2000 ms and affects only the animation. `spectrum delay: +300 ms` appears for two seconds after adjustment. Left/Right adjusts signed lyrics delay in 50 ms steps with no artificial zero limit; `lyrics delay: +0 ms` appears for two seconds after adjustment. Both delay labels use bundled Ubuntu Regular without antialiasing and share the upper lyric row (or the same top label position on Idle). The most recent adjustment overrides the other label; an older label does not reappear when it expires. Delay labels never reserve additional spectrum space. The slideshow defaults to **30 seconds**. Changing the interval shows `Interval: 30 s` at the top left for **two seconds**; each adjustment restarts the label timer. The label is hidden during ordinary playback and startup. Photo navigation and interval adjustments restart the photo timer. Held-button repeats are ignored. Spectrum delay and photo interval reset to configured defaults on restart; lyrics delay is saved per song.
 
 Audio ingestion, ALSA output, and FFT work stay in their own thread. Google requests, cache validation, and photo decoding run in background workers. Switching screens keeps the same DRM display open and does not restart the audio player.
+
+## Synced lyrics
+
+- Replace the static lyric experiment with **LRCLIB** timed lyrics driven by **librespot >= 0.5 event hooks**. Do not add Spotify Web API polling or change PCM-based screen transitions, the audio worker, ALSA buffering, FFT scheduling, KMS scaling, or HDMI mode.
+- `scripts/librespot_event.py` is a short, standard-library-only `LIBRESPOT_ONEVENT` program. Forward only relevant metadata and playback fields, plus a monotonic timestamp, as a local Unix datagram to `/run/spotify-vis/lyrics.sock`. Never fetch lyrics inside the hook or wait for the visualizer. Missing/full sockets must not interrupt playback. The path can be overridden with `SPOTIFY_VIS_LYRICS_SOCKET` in both services.
+- A background receiver handles events promptly while a separate single lookup worker performs cache I/O, HTTP and LRC parsing. Keep pending lookup work bounded to the latest track. Results belong to a track generation; ignore completed lookups from earlier generations, including repeat plays of the same track.
+- `track_changed` supplies ID, title, primary artist (first newline-separated artist), album and duration. Start a fresh clock and clear old lyrics on a new track. `playing`, `paused`, `seeked` and `position_correction` re-anchor position from `POSITION_MS`; advance with monotonic time only while playing. Seek/correction must preserve paused state. Ignore events for other tracks and preload notifications. Clear lyrics on stop, end, unavailable or session disconnect; loading freezes/clears the old line. Clamp position to track duration. Returning from Photos uses the current position rather than replaying old lines.
+- Metadata and playback hooks can use different Spotify IDs for the same song, as confirmed on the Pi. Associate the `loading` ID with the following `track_changed` metadata generation, and accept position/lifecycle events for either associated ID. With gapless playback (no `loading` hook), bind the first valid ordered `playing`/`paused` event to that metadata generation. Do not learn aliases from seeks, corrections or preload notifications; reject unrelated IDs once bound and clear associations on track/reset/session changes. Keep metadata IDs as cache and saved-delay keys, preserving existing files. Timestamp ordering and generation checks still apply.
+- Lyrics timing is independent of `VISUAL_DELAY`. `LYRICS_DELAY_MS` defaults to 0 for songs without saved calibration; positive values delay lyrics, negative values advance them to compensate for the pipe/HDMI path. On pause retain the current lyric. Before the first timestamp, at timed blank entries, after stop, or while a lyrics lookup is pending, display no lyric. A completed lookup without timed lyrics uses the availability message below. Do not invent timings for plain lyrics or show adjacent entries.
+- Save the latest Left/Right adjustment **per Spotify track ID** in versioned JSON under `LYRICS_CACHE/delays/`, using a hashed filename. Restore it whenever that song returns, including after an application restart, even if metadata or the downloaded LRCLIB record changes. Different track IDs retain independent delays. Songs without a valid saved setting use `LYRICS_DELAY_MS`; returning to the default is also an explicit saved value.
+- Keep delay settings separate from downloaded lyrics, so LRCLIB refreshes cannot overwrite them and a song can be calibrated even without timed lyrics. Save atomically in a dedicated background worker, independent of HTTP lookup, keeping only the latest pending value per song. Apply adjustments immediately in memory; preserve pending changes across track switches, and flush pending saves during normal shutdown. Disk errors log an actionable message and retain the in-memory setting, retrying while running. Missing/corrupt settings fall back to the configured default. Ignore Left/Right lyric adjustment when there is no current song; never apply one song's setting to another. Late disk reads must not override a newer adjustment or a different track generation. Reset the temporary delay label on track changes.
+- Query LRCLIB `/api/get` with title, artist, album and duration in seconds. Use a descriptive User-Agent, bounded HTTP timeouts, sequential requests with a short minimum interval, and respect `Retry-After` on 429/503. Do not guess from fuzzy search results. No API key is required. Transient failures retry in the background; they never stop audio or rendering.
+- Keep one versioned JSON cache file per metadata signature in `LYRICS_CACHE` (default `.cache/lyrics`). Preserve successful timed lyrics indefinitely and reuse them offline; **no eviction, maximum size or automatic pruning**. Retain instrumental/plain-only/not-found results, but retry them on later playback after 24 hours so new timings can become available. Do not cache HTTP errors as not-found results. Atomic writes protect against interrupted saves; corrupt entries trigger refetch and cache-write errors do not discard a fetched lyric.
+- Parse LRC fractional timestamps, multiple timestamp tags per entry, global `[offset:milliseconds]`, blank timed entries and optional enhanced word tags (strip word tags; display only whole entries). Ignore metadata and malformed lines; sort timestamps. Simultaneous entries are combined into one active block. Select the latest entry at or before the playback position.
+- Keep **Ubuntu Regular**, bundled with its licence, white 1-bit glyphs on black, and configurable `LYRIC_FONT_SIZE` (14 native pixels by default). Cache the rendered text block until the active entry changes. Wrap by measured pixel width into **at most two rows**, horizontally centered in a compact shared text region. A single-row lyric occupies the lower row, leaving the upper row empty for most short entries. Split overlong words when necessary. If more than two rows are needed, ellipsize the second; never overwrite the spectrum. Font sizes too large for the reserved region are reduced only enough to fit two rows.
+- Fix the layout to **lyrics above, spectrum below**, and remove the layout configuration option. Reserve only the actual height of two font rows plus their gap, capped at 20% of source height for unusually large fonts. Both delay labels temporarily overwrite the upper lyric row, including when a lyric wraps into that row; the lower lyric row stays visible. Restore the lyric text when the label expires. Use the remaining frame height for the spectrum; neither text length nor delay adjustments move or resize it.
+- On an accepted `track_changed`, show **Title - Artist - Album** in the upper row for `SONG_INFO_SECONDS` (default 5 seconds), timed from the event, without restarting the timer when lyrics finish loading. Keep it to one row and ellipsize overflow. Use the same Ubuntu 1-bit text and existing two-row area. A newer track or delay adjustment replaces the banner; an overwritten banner does not reappear after the replacement expires. A new track banner takes precedence over an older delay label. Clear the banner on playback reset/stop/disconnect.
+- After a lookup completes for the current track with no timed entries (including not-found, plain-only or instrumental responses and cache hits), display exactly **`(no synced lyrics available)`** in the lower row only until the same track-change deadline as song info (`SONG_INFO_SECONDS`). Lookup completion does not restart the timer; a result arriving after the deadline shows no message. Do not show this message while lookup is pending or retrying a network error. With timed lyrics, show no availability indicator, including before the first lyric and during timed blank sections. Keep the message to one row with ellipsis only if the font/frame is unusually large/small. Reject stale lookup results for availability as well as lyrics.
+- Lyrics remain optional at runtime: if the event socket cannot be opened, log an actionable diagnostic and continue the visualizer. A visualizer restart needs fresh metadata and position hooks (change track, or restart Raspotify); do not restore an advancing playback clock from disk.
+- Log the resolved cache directory at startup, first received hook, accepted/rejected track metadata, cache hits with absolute filenames and LRCLIB outcomes. Log lookup publication versus stale-result rejection, the first timed cue, restored song delay, and clock state after playback hooks (track ID, position known, playing flag and position/delay in milliseconds). Do not emit per-frame clock logs. After 30 seconds without hooks/usable metadata, log a one-time setup hint. Hook delivery failures go to stderr in the Raspotify journal while the hook still exits successfully; successful track-change forwarding is also logged. Do not log complete environments or lyrics text.
+
+Setup must document the executable hook, `LIBRESPOT_ONEVENT`, the shared runtime directory and Raspotify service permissions. The existing `/run/spotify-vis` directory and Raspotify `ReadWritePaths` exception are reused. The socket is writable by hook processes; its parent directory restricts access. Do not enable blocking sink hooks. Lyrics metadata is sent to LRCLIB only on a cache miss; local cache entries remain until manually removed.
+
+References: [librespot event fields and ordering](https://github.com/librespot-org/librespot/wiki/Events), [LRCLIB API and request requirements](https://lrclib.net/docs).
 
 ## Configuration reference
 
@@ -44,6 +78,13 @@ Edit **`visualizer/config.py`**, then restart the service.
 | --- | --- |
 | `IDLE_SIZE` | `(1920, 1080)` logical Idle QR-menu resolution. |
 | `SPECTRUM_SIZE` | `(480, 270)` logical Spectrum resolution. |
+| `LYRIC_FONT_SIZE` | 14 native pixels, Ubuntu Regular without antialiasing. |
+| `SONG_INFO_SECONDS` | 5 seconds for the track-change banner on the upper text row. |
+| `LYRICS_DELAY_MS`, `LYRICS_DELAY_STEP_MS` | 0 ms fallback for songs without saved calibration; Left decreases / Right increases by 50 ms and saves per song. Positive delays lyrics, negative advances them. |
+| `LYRICS_CACHE` | `.cache/lyrics`, indefinitely retained, no size limit. |
+| `LYRICS_EVENT_SOCKET` | `/run/spotify-vis/lyrics.sock`; environment override `SPOTIFY_VIS_LYRICS_SOCKET`. |
+| `LYRICS_HTTP_TIMEOUT` | 5 seconds each for connection/read operations. |
+| `LYRICS_RETRY_SECONDS` | 30 seconds between transient-error retries; server backoff takes precedence. |
 | `PHOTOS_SIZE` | `(1920, 1080)` logical slideshow resolution; also requested from Google for new downloads. |
 | `HDMI_SIZE` | `(1920, 1080)` fixed physical output resolution. |
 | `PHOTO_INTERVAL`, `PHOTO_INTERVAL_STEP` | 30 seconds initially; 5-second remote adjustments. |
@@ -55,7 +96,7 @@ Edit **`visualizer/config.py`**, then restart the service.
 | `DB_MIN`, `DB_MAX`, `BASE_PALETTE` | Spectrum range and BGRA colors. |
 | `BAR_FALLOFF`, `PEAK_HOLD`, `PEAK_FALLOFF` | Spectrum animation timing. |
 | `ALSA_BUFFER`, `ALSA_PERIOD` | 60 ms playback buffer and 15 ms period. |
-| `IDLE_TIMEOUT` | 30 seconds before automatic Photos transition. |
+| `IDLE_TIMEOUT` | 120 seconds before automatic Photos transition. |
 | `IDLE_RMS_THRESHOLD` | Minimum PCM RMS considered active playback. |
 | `PLAYBACK_ACTIVE_WINDOW` | 0.5-second activity window for playback-start detection. |
 | `IDLE_REFRESH` | 30 seconds between QR-menu network-information refreshes. |
@@ -141,6 +182,14 @@ visualizer/
   state.py                    Screen transitions and slideshow controls
   render.py                   Spectrum and stable HDMI output
   kms.py                      Python interface to the scaling overlay
+  fonts/                      Bundled Ubuntu Regular and licence
+  lyrics/
+    events.py                 Playback metadata and monotonic clock
+    lrc.py                    Timestamp parsing and active-entry selection
+    api.py                    LRCLIB client and server backoff
+    cache.py                  Persistent atomic lyrics cache and per-song delay settings
+    controller.py             Background event receiver and lookup worker
+    render.py                 Measured wrapping and 1-bit text blocks
   photos/
     api.py                    OAuth and Google Photos Picker API
     cache.py                  Downloads, validation, saved selection
@@ -154,11 +203,13 @@ native/
   kms_plane.c                 Atomic KMS plane scaling and mapped buffers
 scripts/
   build_kms.py                Target-native helper build and native tests
-  sync_to_rpi.sh              Code sync, excluding private/runtime files
+  librespot_event.py           Executable LIBRESPOT_ONEVENT entry point
 tests/                        Hardware-independent regression tests
 requirements.txt              All Python dependencies
 requirements.md               Behavior, implementation and maintenance notes
 ```
+
+`scripts/sync_to_rpi.sh` may exist locally but is excluded by `.gitignore`; it is not part of the tracked source layout. Update a Pi checkout with `git pull --ff-only`, or transfer source files while preserving local configuration and excluding private/runtime files. Build the KMS helper on the Pi after native changes.
 
 The separate Photos demo still uses 1920 × 1080 and a one-second interval. Stop the visualizer first to release DRM:
 
@@ -177,5 +228,9 @@ python3 scripts/build_kms.py --test
 ```
 
 Python tests cover state transitions, remote controls, overlay expiry, cache retention on failed selection, background decoding, API pagination/polling, and a single audio/display lifecycle. Native tests exercise the real upload/commit code using a fake atomic transaction sink, including pitch padding, double buffering, failed commits, and cleanup. They require a compiler and libdrm headers but no DRM device.
+
+Lyrics checks cover LRC parsing and boundaries, play/pause/seek/correction/repeat timing, stale lookup rejection, hook datagram delivery without network access, timeout/backoff and corrupt/offline cache behavior, bounded worker shutdown, two-row wrapping, shared delay-label replacement/expiry and non-overlapping text/spectrum regions. On the Pi, exercise real track changes, pause/resume, forward/backward seeks, cached playback offline, and the fixed layout; adjust `LYRICS_DELAY_MS` only after listening on the actual HDMI path.
+
+Per-song delay tests must cover independent songs, restart restoration, metadata changes for the same ID, missing/corrupt files, explicit default/zero values, adjustment before a slow disk read completes, track changes with pending writes, save failures, and saving while a lyrics HTTP lookup is blocked.
 
 For display changes, validate on the Pi/TV: confirm hardware-scaling logs, check the configured source size, play music and cycle screens. Preserve the accepted playback behavior rather than treating an occasional underrun as a new defect.

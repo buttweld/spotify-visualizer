@@ -1,6 +1,6 @@
 # Spotify Visualizer
 
-A Spotify Connect receiver, spectrum analyzer, and Google Photos slideshow for Raspberry Pi Zero 2 W running Raspberry Pi OS Lite. HDMI audio and hardware-scaled graphics work without a desktop.
+A Spotify Connect receiver with a spectrum analyzer, synced lyrics, and Google Photos slideshow for Raspberry Pi Zero 2 W running Raspberry Pi OS Lite. HDMI audio and hardware-scaled graphics work without a desktop.
 
 Development requirements and implementation notes are in [requirements.md](requirements.md).
 
@@ -132,14 +132,14 @@ journalctl -u raspotify -b -n 50 --no-pager
 
 ## Screens and controls
 
-The three screens are **Idle / QR → Spectrum → Slideshow**. Startup shows Idle. Music starting in Idle opens Spectrum; after 30 seconds of inactivity, the slideshow starts. Idle also moves to the slideshow after 30 seconds. Audio continues in every screen.
+The three screens are **Idle / QR → Spectrum → Slideshow**. Startup shows Idle. Music starting in Idle opens Spectrum; after 120 seconds of inactivity, the slideshow starts. Idle also moves to the slideshow after 120 seconds. Audio continues in every screen.
 
 Enable HDMI-CEC on your TV to use its remote:
 
 | Button | Idle / Spectrum | Slideshow |
 | --- | --- | --- |
 | OK | Next screen | Next screen |
-| Left / Right | — | Previous / next photo |
+| Left / Right | Lyrics delay −50 / +50 ms | Previous / next photo |
 | Up / Down | Spectrum delay ±20 ms | Photo interval ±5 seconds |
 
 Photos play once each in a shuffled order, then reshuffle for the next cycle. Left/Right follows that order. The slideshow defaults to 30 seconds, with a minimum of 5 seconds. Delay and interval labels appear for two seconds after adjustment.
@@ -149,15 +149,81 @@ Photos play once each in a shuffled order, then reshuffle for the next cycle. Le
 Edit `visualizer/config.py`, then restart the service. Defaults:
 
 - Idle and photos: **1920 × 1080**.
-- Spectrum: **480 × 270**, hardware-scaled to the fixed **1920 × 1080** HDMI output.
-- Spectrum: **24 FPS**, 38 bands, 21 segments, 300 ms visual delay.
-- Idle timeout and slideshow interval: **30 seconds**.
+- Spectrum and lyrics: **480 × 270**, hardware-scaled to the fixed **1920 × 1080** HDMI output.
+- Spectrum: **24 FPS**, 38 bands, 21 segments, **300 ms** visual delay.
+- Lyrics: **Ubuntu Regular, 14 px**, without antialiasing; up to two rows above the spectrum.
+- Lyrics delay: **0 ms** for songs without a saved setting; remote adjustments use **50 ms** steps.
+- Song info and missing-lyrics message: **5 seconds** (`SONG_INFO_SECONDS`).
+- Idle timeout: **120 seconds**. Slideshow interval: **30 seconds**.
+
+Negative lyric delay shows words earlier; positive delay shows them later. Adjustments are saved per song and restored automatically, including after restarts. Spectrum delay affects only the bars.
 
 Build the native helper on the Pi after changes to `native/kms_plane.c`:
 
 ```bash
 .venv/bin/python scripts/build_kms.py
 ```
+
+## Synced lyrics setup
+
+Lyrics come from [LRCLIB](https://lrclib.net/). No API key or Spotify Web API credentials are needed. Raspotify must use librespot **0.5 or newer**.
+
+### Install the event hook
+
+On the Pi, install the hook where the Raspotify service can execute it:
+
+```bash
+cd ~/spotify-visualizer
+sudo install -m 755 scripts/librespot_event.py /usr/local/bin/spotify-vis-event
+```
+
+Edit `/etc/raspotify/conf`:
+
+```bash
+sudo nano /etc/raspotify/conf
+```
+
+Add or uncomment this setting, then save the file:
+
+```ini
+LIBRESPOT_ONEVENT="/usr/local/bin/spotify-vis-event"
+```
+
+Installing the script alone does not enable lyrics: this setting tells Raspotify to run it. If you already use another event hook, arrange for it to also call this script.
+
+The hook and visualizer share `/run/spotify-vis`. Keep the directory ownership and Raspotify override from **Raspberry Pi Setup** above, including `ReadWritePaths=/run/spotify-vis` and `PrivateUsers=yes`.
+
+### Restart and verify
+
+Restart the visualizer first, then Raspotify:
+
+```bash
+sudo systemctl restart spotify-visualizer.service
+sudo systemctl restart raspotify.service
+```
+
+Reconnect through Spotify Connect and play a song. Check the lyrics logs:
+
+```bash
+sudo journalctl -u spotify-visualizer -u raspotify -b --since '5 minutes ago' --no-pager | grep -i lyric
+```
+
+Look for `Lyrics: listening for librespot hooks`, followed by track metadata and a lyrics lookup or cache hit. If no track events arrive, verify the installed script and active setting:
+
+```bash
+ls -l /usr/local/bin/spotify-vis-event /run/spotify-vis/lyrics.sock
+sudo grep -nE '^[[:space:]]*LIBRESPOT_ONEVENT=' /etc/raspotify/conf
+```
+
+After restarting only the visualizer, change tracks or restart Raspotify to refresh the song information. Reinstall the hook whenever `scripts/librespot_event.py` changes.
+
+### Display and cache
+
+The upper row briefly shows **Title - Artist - Album**. Delay adjustments temporarily share that row. If timed lyrics are unavailable, the lower row briefly shows `(no synced lyrics available)`.
+
+Lyrics are kept indefinitely in `.cache/lyrics/` and work offline once cached. Song delays are saved separately in `.cache/lyrics/delays/`. To reset lyrics while keeping song delays, stop the service and delete only `.cache/lyrics/*.json`. Deleting the entire directory removes both.
+
+See [requirements.md](requirements.md#synced-lyrics) for implementation details and advanced settings.
 
 ## Google Photos setup
 
@@ -211,20 +277,22 @@ rm -rf -- .cache/google-photos-*
 sudo systemctl start spotify-visualizer
 ```
 
-Credentials and tokens are private. The sync script excludes them and `.cache/`. See [retention and deletion notes](requirements.md#data-retention-and-deletion) for storage details and Google policy references.
+Credentials, tokens and `.cache/` are Git-ignored. If copying files between machines, exclude them from the transfer. See [retention and deletion notes](requirements.md#data-retention-and-deletion) for storage details and Google policy references.
 
 ## Updating and troubleshooting
 
-Sync code with `scripts/sync_to_rpi.sh` (`--dry-run` previews changes). Then on the Pi:
+To update a Git checkout, run on the Pi:
 
 ```bash
 cd ~/spotify-visualizer
 sudo systemctl stop spotify-visualizer
+git pull --ff-only
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python scripts/build_kms.py
+sudo install -m 755 scripts/librespot_event.py /usr/local/bin/spotify-vis-event
 sudo systemctl start spotify-visualizer
 ```
 
-The native helper must be built on the Pi; compiled binaries are not synced. Configuration-only changes do not need rebuilding.
+The native helper must be built on the Pi; do not copy compiled binaries from another machine. Configuration-only changes do not need rebuilding.
 
 Check `journalctl -u spotify-visualizer -f` for errors and spectrum FPS. If audio is missing, check `aplay -l` and `AUDIO_DEVICE`. Enable TV HDMI-CEC for remote control. Additional configuration, demos, and tests are documented in [requirements.md](requirements.md).

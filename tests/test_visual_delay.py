@@ -71,12 +71,12 @@ class VisualDelayTests(unittest.TestCase):
         visualizer.visual_delay = 0.2
         with patch.object(visualizer.time, "monotonic", return_value=10):
             visualizer.adjust_visual_delay("up")
-        self.assertEqual(visualizer.visual_delay_info(10), "Delay: +220 ms")
-        self.assertEqual(visualizer.visual_delay_info(11.99), "Delay: +220 ms")
+        self.assertEqual(visualizer.visual_delay_info(10), "spectrum delay: +220 ms")
+        self.assertEqual(visualizer.visual_delay_info(11.99), "spectrum delay: +220 ms")
         self.assertIsNone(visualizer.visual_delay_info(12))
         with patch.object(visualizer.time, "monotonic", return_value=11):
             visualizer.adjust_visual_delay("down")
-        self.assertEqual(visualizer.visual_delay_info(12.99), "Delay: +200 ms")
+        self.assertEqual(visualizer.visual_delay_info(12.99), "spectrum delay: +200 ms")
         self.assertIsNone(visualizer.visual_delay_info(13))
 
     def test_ignored_buttons_do_not_show_label_but_limit_press_does(self):
@@ -85,10 +85,10 @@ class VisualDelayTests(unittest.TestCase):
         visualizer.visual_delay = 0
         with patch.object(visualizer.time, "monotonic", return_value=5):
             visualizer.adjust_visual_delay("down")
-        self.assertEqual(visualizer.visual_delay_info(5), "Delay: +0 ms")
+        self.assertEqual(visualizer.visual_delay_info(5), "spectrum delay: +0 ms")
 
     def test_label_positions_and_erasure_preserve_other_content(self):
-        patch_image = visualizer.render_delay_info("Delay: +220 ms")
+        patch_image = visualizer.render_delay_info("spectrum delay: +220 ms")
         for idle, y in [(False, 24), (True, 144)]:
             with self.subTest(idle=idle):
                 canvas = np.empty((400, 720, 4), dtype=np.uint8)
@@ -102,11 +102,19 @@ class VisualDelayTests(unittest.TestCase):
                 self.assertEqual(tuple(canvas[0, 0]), (1, 2, 3, 255))
 
     def test_label_clips_to_small_display(self):
-        patch_image = visualizer.render_delay_info("Delay: +2000 ms")
+        patch_image = visualizer.render_delay_info("spectrum delay: +2000 ms")
         for shape in [(10, 10, 4), (30, 30, 4), (150, 40, 4)]:
             canvas = np.zeros(shape, dtype=np.uint8)
             visualizer.show_delay_info(canvas, patch_image)
             visualizer.show_delay_info(canvas, patch_image, idle=True)
+
+    def test_delay_labels_use_ubuntu_and_solid_pixels(self):
+        with patch.object(visualizer.ImageFont, "truetype", wraps=visualizer.ImageFont.truetype) as fonts:
+            for text in ("spectrum delay: +300 ms", "lyrics delay: -2000 ms"):
+                patch_image = visualizer.render_delay_info(text)
+                self.assertEqual(set(np.unique(patch_image[:, :, :3])), {0, 255})
+                self.assertTrue(np.all(patch_image[:, :, 3] == 255))
+            self.assertTrue(all(call.args[0].endswith("Ubuntu-R.ttf") for call in fonts.call_args_list))
 
     def test_startup_and_maximum_delay_history(self):
         self.assertIs(visualizer.delayed_spectrum(0), visualizer.zero_levels)

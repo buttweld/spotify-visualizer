@@ -26,6 +26,8 @@ from PIL import Image, ImageDraw, ImageFont
 from hdmi_cec import monitor_cec
 from visualizer.state import DisplayState, Mode
 from visualizer.render import Output, Spectrum
+from visualizer.lyrics.controller import LyricsController
+from visualizer.lyrics.render import FONT
 from visualizer.photos.controller import PhotoLibrary, PhotoFrames
 from visualizer.photos.render import instruction_frame
 
@@ -68,34 +70,32 @@ def adjust_visual_delay(button):
         visual_delay = round(min(VISUAL_DELAY_MAX, max(0.0, visual_delay + adjustment)), 6)
         delay_ms = round(visual_delay * 1000)
         visual_delay_info_until = time.monotonic() + VISUAL_DELAY_INFO_TIMEOUT
-    print(f"\nVisual delay: {delay_ms} ms", flush=True)
+    print(f"\nSpectrum delay: {delay_ms} ms", flush=True)
 
 
 def visual_delay_info(now):
     """Return the temporary delay label. Caller must hold lock."""
     if now < visual_delay_info_until:
-        return f"Delay: {round(visual_delay * 1000):+d} ms"
+        return f"spectrum delay: {round(visual_delay * 1000):+d} ms"
     return None
 
 
 def render_delay_info(text, font_size=12):
     """Render a small BGRA label, cached by the display loop until it changes."""
-    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-    font = (ImageFont.truetype(font_path, font_size)
-            if os.path.isfile(font_path) else ImageFont.load_default())
+    font = ImageFont.truetype(str(FONT), font_size)
     width = font.getbbox(text)[2] + 1
-    image = Image.new("RGB", (width, max(24, font_size * 2)), "black")
+    image = Image.new("1", (width, max(24, font_size * 2)), 0)
     ImageDraw.Draw(image).text((0, 0), text, font=font, fill="white")
-    rgb = np.asarray(image, dtype=np.uint8)
+    rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
     patch = np.empty((image.height, width, 4), dtype=np.uint8)
     patch[:, :, :3] = rgb[:, :, ::-1]
     patch[:, :, 3] = 255
     return patch
 
 
-def show_delay_info(canvas, patch, idle=False, clear=True):
+def show_delay_info(canvas, patch, idle=False, clear=True, position=None):
     """Replace the delay line, including clearing it when the timer expires."""
-    x, y = 24, 144 if idle else 24
+    x, y = position if position is not None else (24, 144 if idle else 24)
     height, width = canvas.shape[:2]
     if y >= height or x >= width:
         return
@@ -273,6 +273,9 @@ def main():
     stop.clear()
     library = PhotoLibrary(PHOTO_CACHE, PHOTO_TOKEN, PHOTOS_SIZE, stop)
     photo_frames = PhotoFrames(PHOTOS_SIZE)
+    lyrics = LyricsController(LYRICS_EVENT_SOCKET, LYRICS_CACHE,
+                              LYRICS_HTTP_TIMEOUT, LYRICS_RETRY_SECONDS, LYRICS_DELAY_MS,
+                              LYRICS_DELAY_STEP_MS, SONG_INFO_SECONDS)
     audio_thread = threading.Thread(target=audio_worker, daemon=True, name="audio")
     cec_thread = threading.Thread(
         target=monitor_cec, args=(handle_cec_press, stop, CEC_DEVICE), daemon=True,
@@ -288,6 +291,7 @@ def main():
             spectrum = Spectrum(SPECTRUM_SIZE)
             connection_info = [f"Spotify Connect: {DEVICE_NAME}", "SSH: detecting network…"]
             output.show(draw_idle_screen(*IDLE_SIZE, connection_info=connection_info))
+            lyrics.start()
             audio_thread.start()
             cec_thread.start()
             info_thread.start()
@@ -301,6 +305,8 @@ def main():
             last_key = None
             previous_frame = time.monotonic()
             visible_mode = Mode.IDLE
+            delay_label_kind = "spectrum"
+            delay_changed_at = float("-inf")
             while not stop.is_set():
                 now = time.monotonic()
                 dt = min(now - previous_frame, .1)
@@ -308,7 +314,6 @@ def main():
                 with lock:
                     activity = last_audio_activity
                     target = delayed_spectrum(now)
-                    delay_text = visual_delay_info(now)
                 state.tick(now, activity, PLAYBACK_ACTIVE_WINDOW)
                 while True:
                     try:
@@ -321,6 +326,18 @@ def main():
                         state.photo_button(button, now)
                     else:
                         adjust_visual_delay(button)
+                        lyrics.adjust_delay(button, now)
+                        if button in ("up", "down"):
+                            delay_label_kind = "spectrum"
+                            delay_changed_at = now
+                        elif button in ("left", "right"):
+                            delay_label_kind = "lyrics"
+                            delay_changed_at = now
+                with lock:
+                    delay_text = visual_delay_info(now)
+                lyrics_delay_text = lyrics.delay_info(now)
+                if delay_label_kind == "lyrics":
+                    delay_text = lyrics_delay_text
                 if state.mode != visible_mode:
                     visible_mode = state.mode
                     last_key = None
@@ -362,9 +379,8 @@ def main():
                     if paths:
                         photo_frames.get(state.ordered_photos(paths), state.photo_index)
                 elif state.mode == Mode.SPECTRUM:
-                    canvas = spectrum.render(target, dt)
-                    if delay_text:
-                        show_delay_info(canvas, render_delay_info(delay_text), clear=False)
+                    canvas = spectrum.render(target, dt, lyrics.line(now),
+                                             lyrics.top_text(now, delay_text, delay_changed_at), lyrics.status(now))
                     output.show(canvas)
                 elif not paths:
                     key = (state.mode, "empty")
@@ -397,6 +413,7 @@ def main():
         print("\nStopping...", flush=True)
     finally:
         stop.set()
+        lyrics.close()
         library.close()
         photo_frames.close()
         for thread in (audio_thread, cec_thread, info_thread):

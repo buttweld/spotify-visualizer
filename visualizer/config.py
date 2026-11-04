@@ -35,6 +35,14 @@ SEGMENTS = 21
 # Logical screen resolutions; a stable HDMI mode prevents audio resets.
 IDLE_SIZE = (1920, 1080)
 SPECTRUM_SIZE = (480, 270)
+LYRIC_FONT_SIZE = 14  # pixels at SPECTRUM_SIZE; restart after changing
+SONG_INFO_SECONDS = 5.0  # track-change banner on the upper text row
+LYRICS_DELAY_MS = 0  # negative advances lyrics; positive displays them later
+LYRICS_DELAY_STEP_MS = 50  # Left decreases / Right increases lyric delay
+LYRICS_CACHE = Path(".cache/lyrics")  # retained indefinitely, no size limit
+LYRICS_EVENT_SOCKET = Path(os.environ.get("SPOTIFY_VIS_LYRICS_SOCKET", "/run/spotify-vis/lyrics.sock"))
+LYRICS_HTTP_TIMEOUT = 5  # seconds per connection/read operation
+LYRICS_RETRY_SECONDS = 30  # transient-error retry interval; respect server backoff
 PHOTOS_SIZE = (1920, 1080)
 HDMI_SIZE = (1920, 1080)
 PHOTO_INTERVAL = 30  # seconds; remote Up/Down changes this by 5 seconds

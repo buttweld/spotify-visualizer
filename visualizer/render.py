@@ -3,6 +3,7 @@ import numpy as np
 import time
 from . import config as c
 from .kms import Plane
+from .lyrics.render import LyricBlock
 
 
 class Output:
@@ -62,15 +63,20 @@ class Spectrum:
         self.bar_width = (self.w - 2 * self.margin - (c.BANDS - 1) * self.gap) // c.BANDS
         if self.bar_width < 1:
             raise ValueError("Too many bands for the spectrum resolution")
-        self.bottom = int(self.h * .88)
-        self.top = int(self.h * .13)
+        border = max(4, int(self.h * .05))
+        separation = 4
+        lyric_height = max(1, int(self.h * .20))
+        self.lyric_block = LyricBlock((self.w - 2 * self.margin, lyric_height), c.LYRIC_FONT_SIZE)
+        self.lyric_y = border
+        self.top = border + self.lyric_block.h + separation
+        self.bottom = self.h - border
         self.segment_step = max(2, (self.bottom - self.top) // c.SEGMENTS)
         self.segment_height = max(1, self.segment_step - 2)
         self.displayed = np.zeros(c.BANDS, dtype=np.float32)
         self.peaks = np.zeros(c.BANDS, dtype=np.float32)
         self.peak_hold = np.zeros(c.BANDS, dtype=np.float32)
 
-    def render(self, target, dt):
+    def render(self, target, dt, lyric="", top_text=None, status_text=None):
         self.canvas[:] = c.BG
         self.displayed = np.maximum(target, self.displayed - c.BAR_FALLOFF * dt)
         for i in range(c.BANDS):
@@ -90,4 +96,7 @@ class Spectrum:
             if peak > 0:
                 y = max(self.top, self.bottom - (peak + 1) * self.segment_step)
                 self.canvas[y:y + 3, x:x + self.bar_width] = c.PEAK_COLOR
+        block = self.lyric_block.render(lyric, top_text, status_text)
+        self.canvas[self.lyric_y:self.lyric_y + block.shape[0],
+                    self.margin:self.margin + block.shape[1]] = block
         return self.canvas

@@ -73,6 +73,7 @@ class RuntimeTests(unittest.TestCase):
             now[0] += .1
             if waits[0] == 1:
                 app.last_audio_activity = now[0]  # first sound -> spectrum
+                events.put("right")  # lyric delay while spectrum is visible
             elif waits[0] == 2:
                 events.put("okay")  # spectrum -> photos
             elif waits[0] == 3:
@@ -98,6 +99,8 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "Output") as output_class, \
                 patch.object(app, "PhotoLibrary", return_value=library), \
                 patch.object(app, "PhotoFrames", return_value=frames), \
+                patch.object(app, "LyricsController") as lyrics_class, \
+                patch.object(app, "Spectrum", wraps=Spectrum) as spectrum_class, \
                 patch.object(app.threading, "Thread", side_effect=[audio, cec, network]), \
                 patch.object(app.time, "monotonic", side_effect=lambda: now[0]), \
                 patch.object(app.os.path, "exists", return_value=True), \
@@ -105,6 +108,13 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "render_delay_info", wraps=app.render_delay_info) as labels, \
                 patch.object(app, "draw_idle_screen", wraps=app.draw_idle_screen) as idle_menus:
             output_class.return_value.__enter__.return_value.size = (1920, 1080)
+            lyrics_class.return_value.line.return_value = "Current lyric"
+            lyrics_class.return_value.delay_info.return_value = "lyrics delay: -1900 ms"
+            lyrics_class.return_value.top_text.side_effect = lambda now, text, changed_at: text
+            lyrics_class.return_value.status.return_value = None
+            spectrum = Spectrum(app.SPECTRUM_SIZE)
+            spectrum.render = Mock(wraps=spectrum.render)
+            spectrum_class.return_value = spectrum
             app.main()
             label_texts = [call.args[0] for call in labels.call_args_list]
             self.assertIn("Interval: 35 s", label_texts)
@@ -125,6 +135,13 @@ class RuntimeTests(unittest.TestCase):
         library.cancel_selection.assert_not_called()
         library.close.assert_called_once()
         frames.close.assert_called_once()
+        lyrics_class.return_value.start.assert_called_once()
+        lyrics_class.return_value.close.assert_called_once()
+        lyric_buttons = [call.args[0] for call in lyrics_class.return_value.adjust_delay.call_args_list]
+        self.assertEqual(lyric_buttons.count("right"), 1)  # photo Right stays photo navigation
+        self.assertTrue(spectrum.render.called)
+        self.assertEqual(spectrum.render.call_args.args[2], "Current lyric")
+        self.assertEqual(spectrum.render.call_args.args[3], "lyrics delay: -1900 ms")
 
 
 if __name__ == "__main__":

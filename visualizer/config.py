@@ -9,6 +9,7 @@ FIFO = "/run/spotify-vis/audio.pcm"
 AUDIO_DEVICE = "plughw:CARD=vc4hdmi,DEV=0"
 DRM_DEVICE = "/dev/dri/card0"
 CEC_DEVICE = "/dev/cec0"
+EGGS_DIR = Path("eggs")
 
 # Librespot's raw pipe output is normally 44.1 kHz, S16_LE, stereo.
 RATE = 44100
@@ -29,8 +30,8 @@ IDLE_RMS_THRESHOLD = 0.0002
 IDLE_REFRESH = 30.0  # seconds between QR-menu network info refreshes
 DEVICE_NAME = os.environ.get("LIBRESPOT_NAME", f"raspotify ({socket.gethostname()})")
 
-BANDS = 38
-SEGMENTS = 21
+BANDS = 51 #38
+SEGMENTS = 28 #21
 
 # Logical screen resolutions; a stable HDMI mode prevents audio resets.
 IDLE_SIZE = (1920, 1080)

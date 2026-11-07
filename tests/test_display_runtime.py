@@ -144,5 +144,83 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(spectrum.render.call_args.args[3], "lyrics delay: -1900 ms")
 
 
+class EggRuntimeTests(unittest.TestCase):
+    def test_return_to_each_screen_on_ok_and_completion_without_new_audio_or_drm(self):
+        for mode in app.Mode:
+            for finish in ('okay', 'completion'):
+                with self.subTest(mode=mode, finish=finish):
+                    self.run_egg(mode, finish)
+
+    def run_egg(self, mode, finish):
+        now = [100.]
+        done = [False]
+        iterations = [0]
+        shutdown = Mock()
+        shutdown.is_set.side_effect = lambda: done[0]
+        shutdown.set.side_effect = lambda: done.__setitem__(0, True)
+        events = queue.SimpleQueue()
+        events.put('1')
+        state = app.DisplayState(100., idle_timeout=120., mode=mode)
+        library = Mock()
+        library.events = queue.SimpleQueue()
+        egg = Mock(active=False)
+        egg.frame = np.ones((270, 480, 4), dtype=np.uint8)
+        def start(*args):
+            egg.active = True
+            return True
+        egg.start.side_effect = start
+        egg.close.side_effect = lambda: setattr(egg, 'active', False)
+        threads = [Mock(ident=1) for _ in range(3)]
+        output_class = MagicMock()
+        def wait(_):
+            iterations[0] += 1
+            now[0] += .05
+            if iterations[0] == 1:
+                self.assertEqual(state.mode, mode)
+                now[0] += 200  # screen timeouts must not fire while the egg plays
+                app.last_audio_activity = now[0]  # Spotify starts while muted
+                events.put('up')  # ignored during egg playback
+            elif iterations[0] == 2:
+                self.assertEqual(state.mode, mode)
+                if finish == 'okay':
+                    events.put('okay')
+                else:
+                    egg.active = False
+            else:
+                self.assertEqual(state.mode, mode)
+                self.assertGreater(state.entered_at, 300)
+                done[0] = True
+        shutdown.wait.side_effect = wait
+        with patch.object(app, 'stop', shutdown), \
+                patch.object(app, 'eggs', app.EggOverlay(egg, app.EGGS_DIR)), \
+                patch.object(app, 'remote_events', events), \
+                patch.object(app, 'last_audio_activity', -1000), \
+                patch.object(app, 'Screen', MagicMock()), \
+                patch.object(app, 'Output', output_class), \
+                patch.object(app, 'DisplayState', return_value=state), \
+                patch.object(app, 'PhotoLibrary', return_value=library), \
+                patch.object(app, 'PhotoFrames'), \
+                patch.object(app, 'LyricsController') as lyrics_class, \
+                patch.object(app, 'adjust_visual_delay') as adjust, \
+                patch.object(app.threading, 'Thread', side_effect=threads), \
+                patch.object(app.time, 'monotonic', side_effect=lambda: now[0]), \
+                patch.object(app.os.path, 'exists', return_value=True):
+            lyrics_class.return_value.line.return_value = ''
+            lyrics_class.return_value.top_text.return_value = None
+            lyrics_class.return_value.status.return_value = None
+            lyrics_class.return_value.delay_info.return_value = None
+            app.main()
+            adjust.assert_not_called()
+            lyrics_class.return_value.adjust_delay.assert_not_called()
+        egg.start.assert_called_once_with(app.EGGS_DIR, '1')
+        output_class.assert_called_once()
+        for thread in threads:
+            thread.start.assert_called_once()
+        uploads = output_class.return_value.__enter__.return_value.show.call_args_list
+        self.assertTrue(any(call.args[0] is egg.frame for call in uploads))
+        self.assertIsNot(uploads[-1].args[0], egg.frame)
+
+
+
 if __name__ == "__main__":
     unittest.main()

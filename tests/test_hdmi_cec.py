@@ -109,5 +109,33 @@ class MonitorTests(unittest.TestCase):
             thread.join(timeout=3)
 
 
+class NumericPressTests(unittest.TestCase):
+    def test_all_digits_trigger_immediately_once_per_press(self):
+        for digit in range(10):
+            detector = PressDetector()
+            line = f"10:44:{0x20 + digit:02x}"
+            self.assertEqual(detector.feed(line, 0), str(digit))
+            for step in range(1, 41):
+                self.assertIsNone(detector.feed(line, step / 10))
+            self.assertIsNone(detector.feed("10:45", 4.1))
+            self.assertEqual(detector.feed(line, 4.2), str(digit))
+
+    def test_lost_release_and_changed_key_allow_new_press(self):
+        detector = PressDetector()
+        self.assertEqual(detector.feed("10:44:21", 0), "1")
+        self.assertIsNone(detector.feed("10:44:21", .1))
+        self.assertEqual(detector.feed("10:44:21", .7), "1")
+        self.assertEqual(detector.feed("10:44:22", .8), "2")
+        self.assertEqual(detector.feed("10:44:00", .9), "okay")
+
+    def test_named_multiline_and_raw_duplicate_emit_once(self):
+        detector = PressDetector()
+        self.assertEqual(detector.feed("10:44:21", 0), "1")
+        self.assertIsNone(detector.feed("USER_CONTROL_PRESSED: ui-cmd: 1 (0x21)", .01))
+        detector.feed("10:45", .02)
+        self.assertIsNone(detector.feed("USER_CONTROL_PRESSED (0x44):", .03))
+        self.assertEqual(detector.feed("ui-cmd: 9 (0x29)", .03), "9")
+
+
 if __name__ == "__main__":
     unittest.main()

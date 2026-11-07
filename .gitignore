@@ -30,3 +30,7 @@ credentials*
 # OS
 .DS_Store
 Thumbs.db
+
+# Local eggs
+/eggs/*
+!/eggs/.gitkeep

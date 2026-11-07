@@ -46,6 +46,15 @@ Spectrum delay ranges from 0–2000 ms and affects only the animation. `spectrum
 
 Audio ingestion, ALSA output, and FFT work stay in their own thread. Google requests, cache validation, and photo decoding run in background workers. Switching screens keeps the same DRM display open and does not restart the audio player.
 
+## Eggs
+
+- Press a TV remote numeric button **0–9 once** to play the matching local video in `eggs/`. Match `egg_<number>_<description>.<extension>` (for example `egg_1_everyday_im_shuffling.mp4`); choose the first filename in sorted order if multiple files match. Numeric buttons trigger immediately on initial press, just like the other buttons. Held-button repeats are ignored; a release or repeat timeout permits another press.
+- Keep decoder and temporary-screen coordination in `visualizer/eggs.py`, and shared PCM transport in `visualizer/audio.py`. The entry point only wires these into its existing audio, input and rendering loops; keep FFT processing and ALSA settings there unchanged.
+- Decode with the system `ffmpeg` executable in background work. Render at `SPECTRUM_SIZE` and `FPS`, preserving aspect ratio with black borders, through the existing KMS overlay and fixed HDMI mode. Support common local video containers (MP4, MKV, WebM, MOV, AVI, M4V). Do not launch another DRM owner or ALSA player.
+- Treat an egg as a temporary overlay over Idle, Spectrum or Photos. Freeze automatic screen transitions and slideshow advancement while it plays. Keep background lyrics, photo selection and Spotify ingestion running. OK stops the egg without cycling screens; natural completion and decoder errors also return to the previous screen. Resume its timers with a fresh timeout/interval and current lyrics/Spotify position. Other buttons are ignored during the egg.
+- Continue draining Spotify PCM and computing its activity/FFT while replacing its HDMI samples with egg audio. Never pause Spotify or change its volume setting. Use the existing single ALSA stream, including when Spotify is silent/disconnected. On exit restore Spotify PCM immediately (subject to the existing ALSA buffer). Silent videos remain silent. Bound decoder buffers, terminate/reap the decoder on OK/shutdown, and restore normal audio after failures. Missing files or `ffmpeg` log an actionable diagnostic and leave the screen/audio unchanged.
+- Install `ffmpeg` on both fresh installations and existing Pi checkouts, place local videos in `eggs/`, and restart the service. Video files are user-managed assets, not required source files.
+
 ## Synced lyrics
 
 - Replace the static lyric experiment with **LRCLIB** timed lyrics driven by **librespot >= 0.5 event hooks**. Do not add Spotify Web API polling or change PCM-based screen transitions, the audio worker, ALSA buffering, FFT scheduling, KMS scaling, or HDMI mode.
@@ -76,6 +85,7 @@ Edit **`visualizer/config.py`**, then restart the service.
 
 | Setting | Default / meaning |
 | --- | --- |
+| `EGGS_DIR` | `eggs/` local video directory; numeric buttons play matching videos on a single press. |
 | `IDLE_SIZE` | `(1920, 1080)` logical Idle QR-menu resolution. |
 | `SPECTRUM_SIZE` | `(480, 270)` logical Spectrum resolution. |
 | `LYRIC_FONT_SIZE` | 14 native pixels, Ubuntu Regular without antialiasing. |
@@ -178,6 +188,8 @@ printf '%s' 'google-photos-imported' > .cache/google-photos-latest.txt
 spotify_visualizer.py          Audio worker and display orchestration
 hdmi_cec.py                    TV remote transport and press detection
 visualizer/
+  eggs.py                     Background video decoding and temporary-screen controls
+  audio.py                    Shared PCM input/output transport helpers
   config.py                   User-editable configuration
   state.py                    Screen transitions and slideshow controls
   render.py                   Spectrum and stable HDMI output
@@ -204,6 +216,7 @@ native/
 scripts/
   build_kms.py                Target-native helper build and native tests
   librespot_event.py           Executable LIBRESPOT_ONEVENT entry point
+eggs/                         User-provided egg_<number>_<description> videos
 tests/                        Hardware-independent regression tests
 requirements.txt              All Python dependencies
 requirements.md               Behavior, implementation and maintenance notes
@@ -234,3 +247,5 @@ Lyrics checks cover LRC parsing and boundaries, play/pause/seek/correction/repea
 Per-song delay tests must cover independent songs, restart restoration, metadata changes for the same ID, missing/corrupt files, explicit default/zero values, adjustment before a slow disk read completes, track changes with pending writes, save failures, and saving while a lyrics HTTP lookup is blocked.
 
 For display changes, validate on the Pi/TV: confirm hardware-scaling logs, check the configured source size, play music and cycle screens. Preserve the accepted playback behavior rather than treating an occasional underrun as a new defect.
+
+Egg checks cover immediate numeric presses, held-repeat suppression, release/lost-release recovery, numbered file selection, PCM replacement/restoration, silent videos, decoder failures/cleanup, and return to each screen on OK/completion. On the Pi, verify video/sound synchronization and uninterrupted Spotify progress, including starting an egg without an active Spotify connection.

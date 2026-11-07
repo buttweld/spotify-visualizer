@@ -23,6 +23,8 @@ import numpy as np
 from drm_display import Screen
 from PIL import Image, ImageDraw, ImageFont
 
+from visualizer.audio import PCMInput, write_pcm
+from visualizer.eggs import EggOverlay, EggPlayer
 from hdmi_cec import monitor_cec
 from visualizer.state import DisplayState, Mode
 from visualizer.render import Output, Spectrum
@@ -52,6 +54,7 @@ visual_delay = min(VISUAL_DELAY_MAX, max(0.0, VISUAL_DELAY))
 visual_delay_info_until = 0.0
 
 
+eggs = EggOverlay(EggPlayer(SPECTRUM_SIZE, FPS, RATE, CHANNELS), EGGS_DIR)
 remote_events = queue.SimpleQueue()
 
 
@@ -194,9 +197,8 @@ def audio_worker():
     while not stop.is_set():
         player = None
         try:
-            print("Waiting for Spotify audio...", flush=True)
-            # Blocking until Raspotify opens the FIFO for writing.
-            with open(FIFO, "rb", buffering=0) as fifo:
+            print("Opening shared HDMI audio output...", flush=True)
+            with PCMInput(FIFO, stop, CHANNELS) as fifo:
                 player = subprocess.Popen(
                     [
                         "aplay", "-q", "-D", AUDIO_DEVICE,
@@ -207,7 +209,7 @@ def audio_worker():
                     stdin=subprocess.PIPE,
                     bufsize=0,
                 )
-                print("Spotify connected: outputting HDMI audio", flush=True)
+                print("HDMI audio ready; waiting for Spotify or egg audio", flush=True)
                 buffer.fill(0)
 
                 while not stop.is_set():
@@ -216,7 +218,7 @@ def audio_worker():
                         break
 
                     # Feed audio first. An ALSA write may block until there is room.
-                    player.stdin.write(pcm)
+                    write_pcm(player.stdin, eggs.audio(pcm), stop)
 
                     samples = np.frombuffer(pcm, dtype="<i2")
                     mono = samples.reshape(-1, CHANNELS).mean(axis=1)
@@ -314,12 +316,16 @@ def main():
                 with lock:
                     activity = last_audio_activity
                     target = delayed_spectrum(now)
-                state.tick(now, activity, PLAYBACK_ACTIVE_WINDOW)
+                if eggs.tick(state, now, activity, PLAYBACK_ACTIVE_WINDOW):
+                    last_key = None
                 while True:
                     try:
                         button = remote_events.get_nowait()
                     except queue.Empty:
                         break
+                    if eggs.handle_button(button, state, now, activity, PLAYBACK_ACTIVE_WINDOW):
+                        last_key = None
+                        continue
                     if button == "okay":
                         state.cycle(now)
                     elif state.mode == Mode.PHOTOS:
@@ -368,9 +374,12 @@ def main():
                         if generation == library.generation:
                             menu = updated_menu
                             menu_revision += 1
-                    elif kind == "selected" and paths and state.mode == Mode.IDLE:
+                    elif kind == "selected" and paths and state.mode == Mode.IDLE and not eggs.visible:
                         state.switch(Mode.PHOTOS, now)
-                if state.mode == Mode.IDLE:
+                if eggs.visible:
+                    if eggs.frame is not None:
+                        output.show(eggs.frame)
+                elif state.mode == Mode.IDLE:
                     key = (state.mode, menu_revision, delay_text)
                     if key != last_key:
                         output.show(draw_idle_screen(*IDLE_SIZE, menu=menu,
@@ -408,11 +417,12 @@ def main():
                             paths = ()
                             state.set_photos(0, now)
                 # The display never sleeps inside audio, photo download or decode work.
-                stop.wait(max(0, (1 / FPS if state.mode == Mode.SPECTRUM else .05) - (time.monotonic() - now)))
+                stop.wait(max(0, (1 / FPS if eggs.visible or state.mode == Mode.SPECTRUM else .05) - (time.monotonic() - now)))
     except KeyboardInterrupt:
         print("\nStopping...", flush=True)
     finally:
         stop.set()
+        eggs.close()
         lyrics.close()
         library.close()
         photo_frames.close()

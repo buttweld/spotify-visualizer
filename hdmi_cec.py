@@ -1,4 +1,4 @@
-"""Press-only HDMI-CEC input using the demo's cec-ctl/PTY transport."""
+"""HDMI-CEC button presses using cec-ctl/PTY transport."""
 
 import os
 import pty
@@ -16,6 +16,8 @@ RAW_PRESSED = re.compile(
 RAW_RELEASED = re.compile(r"(?<![\w:])(?:[0-9a-f]{2}|[0-9a-f]:[0-9a-f]):45(?![\w:])", re.I)
 KEY_FIELD = re.compile(r"\b(?:ui[-_ ]?(?:cmd|command)|key|code)\s*[:=]\s*(.+)", re.I)
 KEY_CODES = {0x00: "okay", 0x01: "up", 0x02: "down", 0x03: "left", 0x04: "right"}
+
+KEY_CODES.update({0x20 + digit: str(digit) for digit in range(10)})
 
 
 class PressDetector:

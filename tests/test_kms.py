@@ -44,6 +44,12 @@ class PlaneTests(unittest.TestCase):
         plane.close()
         self.lib.kms_close.assert_called_once()
 
+    def test_all_four_distinct_screen_resolutions_are_prepared(self):
+        plane = Plane(self.screen, [(1920,1080), (480,270), (1280,720), (1600,900)])
+        self.assertEqual(len(self.dimensions), 8)
+        plane.show(np.zeros((900,1600,4), dtype=np.uint8))
+        plane.close()
+
     def test_failed_preflight_releases_partial_context(self):
         def failed(*args):
             self.open(*args)

@@ -1,0 +1,9 @@
+{
+  "stops": [
+    {"name": "Mozarthaus", "entries": 5, "lines": ["2"], "transport": ["tram"]},
+    {"name": "Rathausplatz", "entries": 5, "transport": ["tram", "bus"]},
+    {"name": "Jakobertor", "entries": 4, "transport": ["bus"]},
+    {"name": "Augsburg, Bahnhof Oberhausen", "entries": 18, "transport": ["regional_train"]},
+    {"name": "Augsburg, Hauptbahnhof", "entries": 18, "transport": ["regional_train"]}
+  ]
+}

@@ -21,7 +21,7 @@ with patch.dict(sys.modules, {"drm_display": types.SimpleNamespace(Screen=None)}
 class RenderingTests(unittest.TestCase):
     def test_each_logical_resolution_and_fixed_hdmi_output(self):
         spectrum = Spectrum((480, 270))
-        frame = spectrum.render(np.ones(38, dtype=np.float32), .04)
+        frame = spectrum.render(np.ones(app.BANDS, dtype=np.float32), .04)
         self.assertEqual(frame.shape, (270, 480, 4))
         screen = Mock()
         screen.get_screen_size.return_value = (1920, 1080)
@@ -82,12 +82,17 @@ class RuntimeTests(unittest.TestCase):
             elif waits[0] == 4:
                 now[0] += 2  # label expires without a photo change
             elif waits[0] == 5:
-                events.put("okay")  # photos -> idle QR
-                library.events.put(("menu", (1, ("Cancelled", ["old session"], None))))
+                events.put("okay")  # photos -> departures
             elif waits[0] == 6:
-                events.put("down")  # adjust spectrum delay while idle
+                events.put("up")
+                events.put("down")
+                events.put("left")  # departure page, never a lyrics adjustment
+                events.put("okay")  # departures -> idle QR
+                library.events.put(("menu", (1, ("Cancelled", ["old session"], None))))
             elif waits[0] == 7:
-                now[0] += 31  # idle -> photos
+                events.put("down")  # adjust spectrum delay while idle
+            elif waits[0] == 8:
+                now[0] += 121  # idle -> photos
             else:
                 stopped[0] = True
 
@@ -99,6 +104,7 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "Output") as output_class, \
                 patch.object(app, "PhotoLibrary", return_value=library), \
                 patch.object(app, "PhotoFrames", return_value=frames), \
+                patch.object(app, "Departures") as departures_class, \
                 patch.object(app, "LyricsController") as lyrics_class, \
                 patch.object(app, "Spectrum", wraps=Spectrum) as spectrum_class, \
                 patch.object(app.threading, "Thread", side_effect=[audio, cec, network]), \
@@ -115,7 +121,15 @@ class RuntimeTests(unittest.TestCase):
             spectrum = Spectrum(app.SPECTRUM_SIZE)
             spectrum.render = Mock(wraps=spectrum.render)
             spectrum_class.return_value = spectrum
+            departures_class.return_value.snapshot.return_value = ((), "Configure stops", None)
             app.main()
+            departures_class.return_value.start.assert_called_once()
+            active_calls = [c.args[0] for c in departures_class.return_value.set_active.call_args_list]
+            self.assertIn(True, active_calls)
+            self.assertFalse(active_calls[0])
+            self.assertFalse(active_calls[-1])
+            departures_class.return_value.close.assert_called_once()
+            self.assertEqual(departures_class.return_value.request_refresh.call_count, 2)
             label_texts = [call.args[0] for call in labels.call_args_list]
             self.assertIn("Interval: 35 s", label_texts)
             self.assertNotIn("Interval: 30 s", label_texts)
@@ -200,6 +214,7 @@ class EggRuntimeTests(unittest.TestCase):
                 patch.object(app, 'DisplayState', return_value=state), \
                 patch.object(app, 'PhotoLibrary', return_value=library), \
                 patch.object(app, 'PhotoFrames'), \
+                patch.object(app, 'Departures') as departures_class, \
                 patch.object(app, 'LyricsController') as lyrics_class, \
                 patch.object(app, 'adjust_visual_delay') as adjust, \
                 patch.object(app.threading, 'Thread', side_effect=threads), \
@@ -209,7 +224,12 @@ class EggRuntimeTests(unittest.TestCase):
             lyrics_class.return_value.top_text.return_value = None
             lyrics_class.return_value.status.return_value = None
             lyrics_class.return_value.delay_info.return_value = None
+            departures_class.return_value.snapshot.return_value = ((), '', None)
             app.main()
+            if mode == app.Mode.DEPARTURES:
+                active_calls = [c.args[0] for c in departures_class.return_value.set_active.call_args_list]
+                self.assertFalse(active_calls[0])  # egg covers the board
+                self.assertTrue(active_calls[-1])  # resumes after the egg
             adjust.assert_not_called()
             lyrics_class.return_value.adjust_delay.assert_not_called()
         egg.start.assert_called_once_with(app.EGGS_DIR, '1')

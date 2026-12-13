@@ -29,7 +29,7 @@ The TV's IR remote reaches the Pi through **HDMI-CEC**. Enable CEC on the TV and
 | Playback starts while Idle is visible | Switch to Spectrum. |
 | Spectrum has no non-silent PCM for `IDLE_TIMEOUT` | Switch to Google Photos. |
 | Idle stays visible for `IDLE_TIMEOUT` | Switch to Google Photos, including when Idle was selected manually during playback. |
-| Remote OK / Select | Cycle **Idle / QR → Spectrum → Slideshow → Idle / QR**. |
+| Remote OK / Select | Cycle **Idle / QR → Spectrum → Slideshow → Departures → Idle / QR**. |
 | Playback starts while Google Photos is visible | Keep Google Photos visible; audio plays normally. |
 
 Playback detection uses PCM activity rather than a Spotify account API. A silence gap of `PLAYBACK_ACTIVE_WINDOW` (default 0.5 seconds) permits a new playback-start event. Selecting Idle during an ongoing stream leaves it visible until its timeout or a new playback start. Selecting Spectrum while already silent gives it a fresh timeout.
@@ -45,6 +45,18 @@ Playback detection uses PCM activity rather than a Spotify account API. A silenc
 Spectrum delay ranges from 0–2000 ms and affects only the animation. `spectrum delay: +300 ms` appears for two seconds after adjustment. Left/Right adjusts signed lyrics delay in 50 ms steps with no artificial zero limit; `lyrics delay: +0 ms` appears for two seconds after adjustment. Both delay labels use bundled Ubuntu Regular without antialiasing and share the upper lyric row (or the same top label position on Idle). The most recent adjustment overrides the other label; an older label does not reappear when it expires. Delay labels never reserve additional spectrum space. The slideshow defaults to **30 seconds**. Changing the interval shows `Interval: 30 s` at the top left for **two seconds**; each adjustment restarts the label timer. The label is hidden during ordinary playback and startup. Photo navigation and interval adjustments restart the photo timer. Held-button repeats are ignored. Spectrum delay and photo interval reset to configured defaults on restart; lyrics delay is saved per song.
 
 Audio ingestion, ALSA output, and FFT work stay in their own thread. Google requests, cache validation, and photo decoding run in background workers. Switching screens keeps the same DRM display open and does not restart the audio player.
+
+## AVV departures
+
+- Fourth independent mode: Idle / QR → Spectrum → Photos → Departures. Only Idle reacts to playback start; Departures stays selected until OK. Preserve the existing Idle/Spectrum timeouts, one DRM owner and single ALSA/audio worker. Departures has no automatic inactivity timeout. Numeric eggs work over this screen too. Left/Right pages the board; Up/Down requests a background refresh; neither direction adjusts lyrics/spectrum delays here. Manual requests wake the single refresh worker, coalesce during ongoing work, and do not run concurrent requests or block rendering/audio. Restart the automatic refresh interval after completion.
+- Use the public AVV EFA JSON endpoints from `demos/avv_departures.py`; the demo now shares `visualizer/departures/api.py`. No API key, account or new dependency. Live AVV responses use `servingLine.motType` (tram 4, bus 5, regional rail 13, ICE 16); also accept the legacy `mot` field. Classify RE/RB/IRE/MEX labels/products as regional trains, never treat every train as regional. Respect estimated departure times where present, otherwise planned; exclude expired and cancelled entries. Regional-only filtering excludes ICE/IC and other transport modes.
+- Keep JSON settings in Git-ignored `user/stops.json`; distribute `examples/stops.json`. A top-level `stops` list contains plain name strings or objects with `name`, `entries` (1–100), optional `lines` and optional `transport` lists. `entries` counts rows after filtering and sorting, not unique line numbers. Missing filters/empty lists allow all. Line filters match the complete line label, ignoring case and whitespace. `train` includes regional and suburban rail; `regional_train` is narrower. Match Augsburg stop names via stop lookup, cache resolved IDs in memory, and remove cached IDs when names leave the configuration. Preserve user order and per-stop counts. Do not copy example settings over an existing user file.
+- Read configuration and query stops sequentially in a background worker; a failed stop must not prevent refreshing the others. Publish thread-safe snapshots, retain old times on transient errors and mark them offline. Invalid config preserves the previous board with a visible configuration error. Missing/empty configuration displays setup guidance. HTTP uses bounded timeouts; shutdown stops polling and waits at most one second for the daemon worker. There is no persistent departures cache or token.
+- Keep the departures worker inactive at startup. Poll only while Departures is visible, including pausing during an egg overlay. Wake and refresh immediately on returning, preserving in-memory rows and the last-updated label while waiting. Ignore manual refresh requests while hidden. An already-running HTTP request may finish; check visibility before each subsequent lookup/departure request so the remainder of a hidden cycle stops. Use the same single worker across screen changes.
+- `DEPARTURES_REFRESH` is currently 60 seconds after completing a refresh cycle while visible. Fetch `DEPARTURES_REQUEST_LIMIT` candidates (default 100, at least the requested entry count, maximum configured limit 1000), then filter and sort before taking each stop's `entries`. Very restrictive filters may need a higher candidate limit. Reread JSON each cycle without restarting; changes to Python configuration require restart.
+- Render a terminal board: one configurable dark orange (`#cc772d`) on black, DejaVu Sans Mono, no bold or color emphasis. Show AVV / DEPARTURES, HH:MM clock, stop names, filters and **Line / Destination / Departs / In** columns. Headers and contents share a configurable 32 px default. Show `Last Updated: HH:MM:SS` at bottom left in the page indicator font. Use Europe/Berlin time from the last completed refresh cycle with at least one successful stop request, including successful empty responses; keep it unchanged after failures or invalid configuration, and show `--:--:--` before first success. Include this value in the render cache key. Keep configuration errors between the timestamp and page indicator (or in the empty board area). No refresh interval, timezone label or tagline. Use Europe/Berlin internally. Layout by requested counts, split overflowing stops/rows onto additional pages, ellipsize long names/destinations and indicate continuation/page number. Automatic paging is currently disabled (`DEPARTURES_PAGE_SECONDS = 0`); positive values enable timed paging. Left/Right always works. Cache raster frames until visible rows/countdowns, clock minute, page or status change, and upload only changed frames; no periodic high-resolution repaint loop.
+- Default source resolution is 1920 × 1080. Preflight all four configured source sizes on the same KMS overlay; native/ctypes pool capacity is four distinct sizes. Rebuild the native helper after this change. Keep existing accepted spectrum performance and audio settings.
+- Departures live under `visualizer/departures/{api,settings,controller,render}.py`. Test settings validation/per-stop counts, live field parsing, regional versus ICE filtering, exact line filtering, lookup/refresh errors and stale retention, configuration reload, nonblocking snapshots/shutdown, four-stop layout, pagination/continuation, frame caching, and screen/egg lifecycle. Verify actual HDMI behavior on the Pi separately.
 
 ## Eggs
 
@@ -95,6 +107,14 @@ Edit **`visualizer/config.py`**, then restart the service.
 | `LYRICS_EVENT_SOCKET` | `/run/spotify-vis/lyrics.sock`; environment override `SPOTIFY_VIS_LYRICS_SOCKET`. |
 | `LYRICS_HTTP_TIMEOUT` | 5 seconds each for connection/read operations. |
 | `LYRICS_RETRY_SECONDS` | 30 seconds between transient-error retries; server backoff takes precedence. |
+| `DEPARTURES_SIZE`, `DEPARTURES_STOPS` | `(1920, 1080)`, private `user/stops.json`. |
+| `DEPARTURES_REFRESH`, `DEPARTURES_ENTRIES` | 60 seconds after each refresh; default 4 rows per stop unless overridden in JSON. |
+| `DEPARTURES_REQUEST_LIMIT`, `DEPARTURES_PAGE_SECONDS` | 100 candidates before filters; paging disabled (0), positive seconds enable. |
+| `DEPARTURES_FONT`, `DEPARTURES_FONT_SIZE` | System DejaVu Sans Mono; 32 px for headers and rows. |
+| `DEPARTURES_TITLE_SIZE`, `DEPARTURES_CLOCK_SIZE`, `DEPARTURES_FILTER_SIZE` | 32, 42, 23 px. |
+| `DEPARTURES_COLOR`, `DEPARTURES_BACKGROUND` | One orange `#cc772d` on black `#080808`, no emphasis. |
+| `DEPARTURES_MARGIN`, `DEPARTURES_ROW_GAP` | 80 px outer margin, 16 px extra row gap. |
+| `DEPARTURES_HEADER_GAP`, `DEPARTURES_STOP_GAP` | 12 px below table-header separators; 20 px on each side of stop separators (including above the first stop). Included in page capacity. |
 | `PHOTOS_SIZE` | `(1920, 1080)` logical slideshow resolution; also requested from Google for new downloads. |
 | `HDMI_SIZE` | `(1920, 1080)` fixed physical output resolution. |
 | `PHOTO_INTERVAL`, `PHOTO_INTERVAL_STEP` | 30 seconds initially; 5-second remote adjustments. |
@@ -102,7 +122,7 @@ Edit **`visualizer/config.py`**, then restart the service.
 | `FIFO` | `/run/spotify-vis/audio.pcm`, Raspotify PCM pipe. |
 | `AUDIO_DEVICE`, `DRM_DEVICE`, `CEC_DEVICE` | HDMI ALSA, DRM/KMS, and HDMI-CEC devices. |
 | `RATE`, `CHANNELS`, `FPS`, `HOP` | PCM format, spectrum frame rate, and samples per FFT update. |
-| `FFT_SIZE`, `BANDS`, `SEGMENTS` | 8192-point FFT, 38 bars, 21 blocks per bar. |
+| `FFT_SIZE`, `BANDS`, `SEGMENTS` | 8192-point FFT, 51 bars, 28 blocks per bar. |
 | `DB_MIN`, `DB_MAX`, `BASE_PALETTE` | Spectrum range and BGRA colors. |
 | `BAR_FALLOFF`, `PEAK_HOLD`, `PEAK_FALLOFF` | Spectrum animation timing. |
 | `ALSA_BUFFER`, `ALSA_PERIOD` | 60 ms playback buffer and 15 ms period. |
@@ -202,6 +222,11 @@ visualizer/
     cache.py                  Persistent atomic lyrics cache and per-song delay settings
     controller.py             Background event receiver and lookup worker
     render.py                 Measured wrapping and 1-bit text blocks
+  departures/
+    api.py                    AVV EFA stop lookup and departure parsing
+    settings.py               Private per-stop JSON configuration
+    controller.py             Background refresh and offline snapshots
+    render.py                 Terminal board, pagination and frame cache
   photos/
     api.py                    OAuth and Google Photos Picker API
     cache.py                  Downloads, validation, saved selection
@@ -209,6 +234,7 @@ visualizer/
     render.py                 Photos and QR menu theme
     demo.py                   Standalone demo command implementation
 demos/
+  avv_departures.py           Standalone terminal departure demo
   google_photos_demo.py        Authorization and standalone slideshow entry point
   hdmi_cec_demo.py             Standalone remote-event viewer
 native/
@@ -216,6 +242,8 @@ native/
 scripts/
   build_kms.py                Target-native helper build and native tests
   librespot_event.py           Executable LIBRESPOT_ONEVENT entry point
+examples/stops.json           Versioned departure configuration example
+user/stops.json               Git-ignored private stops and filters
 eggs/                         User-provided egg_<number>_<description> videos
 tests/                        Hardware-independent regression tests
 requirements.txt              All Python dependencies

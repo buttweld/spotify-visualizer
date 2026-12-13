@@ -16,6 +16,7 @@ credentials*
 .cache/
 .spotify/
 /scripts/sync_to_rpi.sh
+/scripts/authorize_photos.sh
 
 # Runtime
 *.log
@@ -34,3 +35,6 @@ Thumbs.db
 # Local eggs
 /eggs/*
 !/eggs/.gitkeep
+
+# User configs
+/user/*

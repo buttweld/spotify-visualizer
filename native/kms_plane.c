@@ -15,7 +15,7 @@
 #include <xf86drmMode.h>
 #include <drm_fourcc.h>
 
-#define MAX_SIZES 3
+#define MAX_SIZES 4
 #define NPROPS 11
 static const char *prop_names[NPROPS] = {
     "FB_ID", "CRTC_ID", "SRC_X", "SRC_Y", "SRC_W", "SRC_H",

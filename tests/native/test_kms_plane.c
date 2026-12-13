@@ -67,10 +67,12 @@ int main(void) {
     ctx->fd = -1;
     ctx->plane = 9;
     ctx->crtc = 42;
-    ctx->count = 1;
+    ctx->count = MAX_SIZES;
     for (unsigned i = 0; i < NPROPS; ++i)
         ctx->props[i] = i + 1;
-    Pool *pool = &ctx->pools[0];
+    /* Exercise the fourth source-size slot as well as native uploads. */
+    assert(MAX_SIZES == 4);
+    Pool *pool = &ctx->pools[MAX_SIZES - 1];
     pool->width = 720;
     pool->height = 400;
     pool->dw = 1920;

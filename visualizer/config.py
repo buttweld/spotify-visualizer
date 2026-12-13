@@ -1,4 +1,4 @@
-"""User-editable audio, display, remote and Google Photos settings."""
+"""User-editable audio, display, remote, Photos and departures settings."""
 import os
 from pathlib import Path
 import socket
@@ -44,6 +44,26 @@ LYRICS_CACHE = Path(".cache/lyrics")  # retained indefinitely, no size limit
 LYRICS_EVENT_SOCKET = Path(os.environ.get("SPOTIFY_VIS_LYRICS_SOCKET", "/run/spotify-vis/lyrics.sock"))
 LYRICS_HTTP_TIMEOUT = 5  # seconds per connection/read operation
 LYRICS_RETRY_SECONDS = 30  # transient-error retry interval; respect server backoff
+
+# Departure-board text sizes and spacing are native pixels at DEPARTURES_SIZE.
+DEPARTURES_SIZE = (1920, 1080)
+DEPARTURES_STOPS = Path("user/stops.json")
+DEPARTURES_REFRESH = 60  # seconds between completed refresh cycles
+DEPARTURES_ENTRIES = 4  # default; override with entries on each stop
+DEPARTURES_REQUEST_LIMIT = 100  # candidates fetched before per-stop filtering
+DEPARTURES_PAGE_SECONDS = 0  # automatic paging; 0 disables, Left/Right still works
+DEPARTURES_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+DEPARTURES_FONT_SIZE = 32  # table headers and contents share this size
+DEPARTURES_TITLE_SIZE = 32
+DEPARTURES_CLOCK_SIZE = 42
+DEPARTURES_FILTER_SIZE = 23
+DEPARTURES_COLOR = "#cc772d"  # one color for all text and separators
+DEPARTURES_BACKGROUND = "#080808"
+DEPARTURES_MARGIN = 80
+DEPARTURES_ROW_GAP = 8
+DEPARTURES_HEADER_GAP = 16  # padding below the table-header separator
+DEPARTURES_STOP_GAP = 8  # padding on each side of the stop separator
+
 PHOTOS_SIZE = (1920, 1080)
 HDMI_SIZE = (1920, 1080)
 PHOTO_INTERVAL = 30  # seconds; remote Up/Down changes this by 5 seconds

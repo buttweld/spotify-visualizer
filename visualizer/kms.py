@@ -19,10 +19,10 @@ class Plane:
             raise KmsError("Hardware scaling requires the DRM/KMS backend and an active CRTC.")
         self.size = tuple(screen.get_screen_size())
         unique_sizes = list(dict.fromkeys(tuple(size) for size in sizes))
-        if not 1 <= len(unique_sizes) <= 3 or any(
+        if not 1 <= len(unique_sizes) <= 4 or any(
                 len(size) != 2 or any(not isinstance(value, int) or not 1 <= value <= 16384 for value in size)
                 for size in unique_sizes):
-            raise KmsError("Configure one to three positive screen resolutions, up to 16384 pixels per dimension.")
+            raise KmsError("Configure one to four positive screen resolutions, up to 16384 pixels per dimension.")
         self.sizes = set(unique_sizes)
         root = Path(__file__).resolve().parents[1]
         library_path = root / ".cache" / "native" / "libkms_plane.so"

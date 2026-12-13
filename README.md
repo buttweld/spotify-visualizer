@@ -1,6 +1,6 @@
 # Spotify Visualizer
 
-A Spotify Connect receiver with a spectrum analyzer, synced lyrics, and Google Photos slideshow for Raspberry Pi Zero 2 W running Raspberry Pi OS Lite. HDMI audio and hardware-scaled graphics work without a desktop.
+A Spotify Connect receiver with a spectrum analyzer, synced lyrics, Google Photos slideshow, and AVV departure timetable for Raspberry Pi Zero 2 W running Raspberry Pi OS Lite. HDMI audio and hardware-scaled graphics work without a desktop.
 
 Development requirements and implementation notes are in [requirements.md](requirements.md).
 
@@ -132,15 +132,15 @@ journalctl -u raspotify -b -n 50 --no-pager
 
 ## Screens and controls
 
-The three screens are **Idle / QR → Spectrum → Slideshow**. Startup shows Idle. Music starting in Idle opens Spectrum; after 120 seconds of inactivity, the slideshow starts. Idle also moves to the slideshow after 120 seconds. Audio continues in every screen.
+The four screens are **Idle / QR → Spectrum → Slideshow → Departures**. Startup shows Idle. Music starting in Idle opens Spectrum; after 120 seconds of inactivity, the slideshow starts. Idle also moves to the slideshow after 120 seconds. Audio continues in every screen.
 
 Enable HDMI-CEC on your TV to use its remote:
 
-| Button | Idle / Spectrum | Slideshow |
-| --- | --- | --- |
-| OK | Next screen | Next screen |
-| Left / Right | Lyrics delay −50 / +50 ms | Previous / next photo |
-| Up / Down | Spectrum delay ±20 ms | Photo interval ±5 seconds |
+| Button | Idle / Spectrum | Slideshow | Departures |
+| --- | --- | --- | --- |
+| OK | Next screen | Next screen | Next screen |
+| Left / Right | Lyrics delay −50 / +50 ms | Previous / next photo | Previous / next page |
+| Up / Down | Spectrum delay ±20 ms | Photo interval ±5 seconds | Refresh now |
 
 Photos play once each in a shuffled order, then reshuffle for the next cycle. Left/Right follows that order. The slideshow defaults to 30 seconds, with a minimum of 5 seconds. Delay and interval labels appear for two seconds after adjustment.
 
@@ -148,9 +148,9 @@ Photos play once each in a shuffled order, then reshuffle for the next cycle. Le
 
 Edit `visualizer/config.py`, then restart the service. Defaults:
 
-- Idle and photos: **1920 × 1080**.
+- Idle, photos and departures: **1920 × 1080**.
 - Spectrum and lyrics: **480 × 270**, hardware-scaled to the fixed **1920 × 1080** HDMI output.
-- Spectrum: **24 FPS**, 38 bands, 21 segments, **300 ms** visual delay.
+- Spectrum: **24 FPS**, 51 bands, 28 segments, **300 ms** visual delay.
 - Lyrics: **Ubuntu Regular, 14 px**, without antialiasing; up to two rows above the spectrum.
 - Lyrics delay: **0 ms** for songs without a saved setting; remote adjustments use **50 ms** steps.
 - Song info and missing-lyrics message: **5 seconds** (`SONG_INFO_SECONDS`).
@@ -163,6 +163,33 @@ Build the native helper on the Pi after changes to `native/kms_plane.c`:
 ```bash
 .venv/bin/python scripts/build_kms.py
 ```
+
+## AVV departures setup
+
+No API key is needed. From the project folder, create your private stop configuration:
+
+```bash
+mkdir -p user
+cp -n examples/stops.json user/stops.json
+```
+
+Edit `user/stops.json`. The example includes Senkelbach, Rathausplatz, Jakobertor (line 33) and Augsburg Hauptbahnhof (regional trains only). Each stop has its own `entries` count:
+
+```json
+{
+  "stops": [
+    {"name": "Jakobertor", "entries": 3, "transport": ["bus"]},
+    {"name": "Mozarthaus", "entries": 5, "lines": ["2"], "transport": ["tram"]},
+    {"name": "Augsburg Hauptbahnhof", "entries": 6, "transport": ["regional_train"]}
+  ]
+}
+```
+
+`entries` is the number of departure rows, not the number of distinct routes. Omit `lines` or `transport` (or use `[]`) to include all. Transport options: `tram`, `bus`, `regional_train`, `suburban_train`, `metro`, `train`, `ferry`, `cable_car`. Stop names are resolved in Augsburg. The file is Git-ignored and reread on each refresh.
+
+In `visualizer/config.py`, `DEPARTURES_REFRESH` is currently **60 seconds**. The `DEPARTURES_*` settings control resolution, text sizes, font, color, spacing and default entry count. Larger boards use additional pages. Left/Right changes pages; Up/Down refreshes departures; OK changes screens. Automatic paging is currently disabled (`DEPARTURES_PAGE_SECONDS = 0`); set a positive duration to enable it. AVV polling pauses while this screen is hidden and refreshes immediately on return. Cached times remain marked offline after a failed request.
+
+The public AVV endpoint is not a guaranteed API. [Implementation notes](requirements.md#avv-departures) describe filtering and refresh behavior.
 
 ## Synced lyrics setup
 

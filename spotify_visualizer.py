@@ -32,6 +32,8 @@ from visualizer.lyrics.controller import LyricsController
 from visualizer.lyrics.render import FONT
 from visualizer.photos.controller import PhotoLibrary, PhotoFrames
 from visualizer.photos.render import instruction_frame
+from visualizer.departures.controller import Departures
+from visualizer.departures.render import DepartureScreen
 
 from visualizer.config import *
 
@@ -275,6 +277,9 @@ def main():
     stop.clear()
     library = PhotoLibrary(PHOTO_CACHE, PHOTO_TOKEN, PHOTOS_SIZE, stop)
     photo_frames = PhotoFrames(PHOTOS_SIZE)
+    departures = Departures(DEPARTURES_STOPS, DEPARTURES_REFRESH, DEPARTURES_ENTRIES,
+                            request_limit=DEPARTURES_REQUEST_LIMIT)
+    departure_screen = DepartureScreen()
     lyrics = LyricsController(LYRICS_EVENT_SOCKET, LYRICS_CACHE,
                               LYRICS_HTTP_TIMEOUT, LYRICS_RETRY_SECONDS, LYRICS_DELAY_MS,
                               LYRICS_DELAY_STEP_MS, SONG_INFO_SECONDS)
@@ -288,7 +293,7 @@ def main():
         # Keep this DRM object alive for every screen. Reopening it changes HDMI
         # clocks on some TVs, which can interrupt the independent ALSA stream.
         with Screen(device=DRM_DEVICE, width=HDMI_SIZE[0], height=HDMI_SIZE[1]) as screen, Output(screen) as output:
-            print(f"HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}", flush=True)
+            print(f"HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}; departures {DEPARTURES_SIZE}", flush=True)
             state = DisplayState(time.monotonic(), IDLE_TIMEOUT, PHOTO_INTERVAL, PHOTO_INTERVAL_STEP)
             spectrum = Spectrum(SPECTRUM_SIZE)
             connection_info = [f"Spotify Connect: {DEVICE_NAME}", "SSH: detecting network…"]
@@ -297,6 +302,7 @@ def main():
             audio_thread.start()
             cec_thread.start()
             info_thread.start()
+            departures.start()
             library.start()
             library.select()
 
@@ -330,6 +336,11 @@ def main():
                         state.cycle(now)
                     elif state.mode == Mode.PHOTOS:
                         state.photo_button(button, now)
+                    elif state.mode == Mode.DEPARTURES:
+                        if button in ("up", "down"):
+                            departures.request_refresh()
+                        else:
+                            departure_screen.button(button, now)
                     else:
                         adjust_visual_delay(button)
                         lyrics.adjust_delay(button, now)
@@ -353,6 +364,8 @@ def main():
                         menu = QR_PENDING_MENU
                         menu_revision += 1
                         library.select()
+                    if state.mode == Mode.DEPARTURES:
+                        departure_screen.enter(now)
                     print(f"Screen: {state.mode.value}", flush=True)
                 while True:
                     try:
@@ -376,6 +389,7 @@ def main():
                             menu_revision += 1
                     elif kind == "selected" and paths and state.mode == Mode.IDLE and not eggs.visible:
                         state.switch(Mode.PHOTOS, now)
+                departures.set_active(state.mode == Mode.DEPARTURES and not eggs.visible)
                 if eggs.visible:
                     if eggs.frame is not None:
                         output.show(eggs.frame)
@@ -391,13 +405,20 @@ def main():
                     canvas = spectrum.render(target, dt, lyrics.line(now),
                                              lyrics.top_text(now, delay_text, delay_changed_at), lyrics.status(now))
                     output.show(canvas)
+                elif state.mode == Mode.DEPARTURES:
+                    boards, error, updated_at = departures.snapshot()
+                    frame = departure_screen.frame(boards, error, monotonic=now, updated_at=updated_at)
+                    key = (state.mode, id(frame))
+                    if key != last_key:
+                        output.show(frame)
+                        last_key = key
                 elif not paths:
                     key = (state.mode, "empty")
                     if key != last_key:
                         output.show(instruction_frame("No saved photos", [
-                            "Press OK to open the QR screen and choose photos.",
+                            "Press OK to cycle to the QR screen and choose photos.",
                         ], size=PHOTOS_SIZE, subtitle="SPOTIFY RECEIVER  /  SPECTRUM VISUALIZER /  GOOGLE PHOTOS SLIDE SHOW",
-                           footer="OK: QR screen"))
+                           footer="OK: next screen"))
                         last_key = key
                 else:
                     state.advance_photo(now)
@@ -424,6 +445,7 @@ def main():
         stop.set()
         eggs.close()
         lyrics.close()
+        departures.close()
         library.close()
         photo_frames.close()
         for thread in (audio_thread, cec_thread, info_thread):

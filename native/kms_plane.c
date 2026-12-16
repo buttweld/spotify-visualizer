@@ -1,6 +1,8 @@
 /* Hardware scaling on an unused overlay plane; the existing DRM owner keeps
- * its connector, primary plane, CRTC mode and HDMI audio clock unchanged.
- * All commits are plane-only and deliberately omit ALLOW_MODESET. */
+ * its connector, primary plane, CRTC mode and HDMI audio clock unchanged
+ * during ordinary rendering.
+ * Frame commits are plane-only. Explicit power transitions change only CRTC
+ * ACTIVE, retaining mode, connector and framebuffer resources. */
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <errno.h>
@@ -41,7 +43,8 @@ typedef struct {
     uint64_t saved[NPROPS], filter;
     Pool pools[MAX_SIZES];
     unsigned count;
-    bool active;
+    bool active, powered;
+    uint32_t active_prop;
     char error[256];
 } Context;
 
@@ -219,6 +222,7 @@ int kms_open(int fd, uint32_t crtc, uint32_t width, uint32_t height,
     ctx->crtc = crtc;
     ctx->width = width;
     ctx->height = height;
+    ctx->powered = true;
     if (drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1) ||
         drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1))
         return fail(ctx, "enable atomic DRM plane access");
@@ -270,10 +274,53 @@ uint32_t kms_plane_id(void *context) {
     return ((Context *)context)->plane;
 }
 
+/* ACTIVE is the atomic equivalent of DPMS: stop the HDMI stream while keeping
+ * the mode and plane resources reserved, so resume doesn't recreate the owner. */
+int kms_set_enabled(void *context, int enabled) {
+    Context *ctx = context;
+    if (!ctx)
+        return -EINVAL;
+    if (ctx->powered == !!enabled)
+        return 0;
+    if (!ctx->active_prop) {
+        drmModeObjectProperties *properties = drmModeObjectGetProperties(
+            ctx->fd, ctx->crtc, DRM_MODE_OBJECT_CRTC);
+        if (!properties)
+            return fail(ctx, "read HDMI ACTIVE property");
+        for (uint32_t i = 0; i < properties->count_props; ++i) {
+            drmModePropertyRes *property = drmModeGetProperty(ctx->fd, properties->props[i]);
+            if (property && !strcmp(property->name, "ACTIVE"))
+                ctx->active_prop = property->prop_id;
+            if (property)
+                drmModeFreeProperty(property);
+        }
+        drmModeFreeObjectProperties(properties);
+        if (!ctx->active_prop) {
+            errno = ENOTSUP;
+            return fail(ctx, "HDMI CRTC has no ACTIVE property");
+        }
+    }
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
+    if (!request) {
+        errno = ENOMEM;
+        return fail(ctx, "allocate HDMI power transaction");
+    }
+    int result = 0;
+    if (drmModeAtomicAddProperty(request, ctx->crtc, ctx->active_prop, !!enabled) < 0 ||
+            drmModeAtomicCommit(ctx->fd, request, DRM_MODE_ATOMIC_ALLOW_MODESET, NULL))
+        result = fail(ctx, "set HDMI power");
+    drmModeAtomicFree(request);
+    if (!result)
+        ctx->powered = !!enabled;
+    return result;
+}
+
 int kms_show(void *context, const uint8_t *pixels, uint32_t width, uint32_t height, size_t stride) {
     Context *ctx = context;
     if (!ctx || !ctx->plane || !pixels || stride < (size_t)width * 4)
         return -EINVAL;
+    if (!ctx->powered)
+        return -EAGAIN;
     Pool *pool = NULL;
     for (unsigned i = 0; i < ctx->count; ++i) {
         if (ctx->pools[i].width == width && ctx->pools[i].height == height)

@@ -208,7 +208,7 @@ class EggOverlay:
                 self.player.close()
                 self._restore(state, now, activity, active_window)
             return True
-        if button in tuple(str(digit) for digit in range(10)):
+        if button in tuple(str(digit) for digit in range(1, 10)):
             self.visible = self.player.start(self.directory, button)
             return True
         return False

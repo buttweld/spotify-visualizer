@@ -10,6 +10,7 @@ import numpy as np
 
 from visualizer.render import Output, Spectrum
 from visualizer.photos.render import instruction_frame
+from visualizer.tv import TVSettings
 
 with patch.dict(sys.modules, {"drm_display": types.SimpleNamespace(Screen=None)}):
     spec = importlib.util.spec_from_file_location(
@@ -106,6 +107,8 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "PhotoFrames", return_value=frames), \
                 patch.object(app, "Departures") as departures_class, \
                 patch.object(app, "LyricsController") as lyrics_class, \
+                patch.object(app, "SettingsWorker") as settings_class, \
+                patch.object(app, "TVPower") as power_class, \
                 patch.object(app, "Spectrum", wraps=Spectrum) as spectrum_class, \
                 patch.object(app.threading, "Thread", side_effect=[audio, cec, network]), \
                 patch.object(app.time, "monotonic", side_effect=lambda: now[0]), \
@@ -114,6 +117,10 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "render_delay_info", wraps=app.render_delay_info) as labels, \
                 patch.object(app, "draw_idle_screen", wraps=app.draw_idle_screen) as idle_menus:
             output_class.return_value.__enter__.return_value.size = (1920, 1080)
+            settings_class.return_value.snapshot.return_value = TVSettings()
+            power_class.return_value.tick.return_value = ()
+            power_class.return_value.visible = True
+            lyrics_class.return_value.is_playing.return_value = False
             lyrics_class.return_value.line.return_value = "Current lyric"
             lyrics_class.return_value.delay_info.return_value = "lyrics delay: -1900 ms"
             lyrics_class.return_value.top_text.side_effect = lambda now, text, changed_at: text
@@ -216,10 +223,16 @@ class EggRuntimeTests(unittest.TestCase):
                 patch.object(app, 'PhotoFrames'), \
                 patch.object(app, 'Departures') as departures_class, \
                 patch.object(app, 'LyricsController') as lyrics_class, \
+                patch.object(app, 'SettingsWorker') as settings_class, \
+                patch.object(app, 'TVPower') as power_class, \
                 patch.object(app, 'adjust_visual_delay') as adjust, \
                 patch.object(app.threading, 'Thread', side_effect=threads), \
                 patch.object(app.time, 'monotonic', side_effect=lambda: now[0]), \
                 patch.object(app.os.path, 'exists', return_value=True):
+            settings_class.return_value.snapshot.return_value = TVSettings()
+            power_class.return_value.tick.return_value = ()
+            power_class.return_value.visible = True
+            lyrics_class.return_value.is_playing.return_value = False
             lyrics_class.return_value.line.return_value = ''
             lyrics_class.return_value.top_text.return_value = None
             lyrics_class.return_value.status.return_value = None
@@ -240,6 +253,140 @@ class EggRuntimeTests(unittest.TestCase):
         self.assertTrue(any(call.args[0] is egg.frame for call in uploads))
         self.assertIsNot(uploads[-1].args[0], egg.frame)
 
+
+
+
+class TVRuntimeTests(unittest.TestCase):
+    def test_tv_standby_input_switch_and_spotify_wake_keep_audio_alive(self):
+        import threading
+        from visualizer.tv import TVPower
+        clock, iteration, running = [100.], [0], [False]
+        stop = threading.Event()
+        remote, cec, commands = queue.SimpleQueue(), queue.SimpleQueue(), queue.Queue()
+        for event in [('physical', 0x1000), ('power', 0), ('route', 0x1000)]:
+            cec.put(event)
+        library = Mock(events=queue.SimpleQueue())
+        threads = [Mock(ident=1) for _ in range(3)]
+        output = MagicMock()
+        shown_before_hidden = [0]
+
+        def wait(_):
+            iteration[0] += 1
+            clock[0] += .1
+            if iteration[0] == 1:
+                cec.put(('standby', None))
+                shown_before_hidden[0] = output.show.call_count
+            elif iteration[0] == 2:
+                self.assertEqual(output.show.call_count, shown_before_hidden[0])
+                self.assertFalse(app.hdmi_audio_enabled.is_set())
+                running[0] = True
+                app.last_audio_activity = clock[0]
+            elif iteration[0] == 3:
+                self.assertTrue(app.hdmi_audio_enabled.is_set())
+                cec.put(('power', 0))
+                cec.put(('route', 0x1000))
+            elif iteration[0] == 4:
+                cec.put(('route', 0x2000))
+                shown_before_hidden[0] = output.show.call_count
+            elif iteration[0] == 5:
+                self.assertFalse(app.hdmi_audio_enabled.is_set())
+                self.assertEqual(output.show.call_count, shown_before_hidden[0])
+                cec.put(('route', 0x1000))
+            elif iteration[0] == 6:
+                self.assertTrue(app.hdmi_audio_enabled.is_set())
+                remote.put('0')
+            elif iteration[0] == 7:
+                self.assertFalse(app.hdmi_audio_enabled.is_set())
+                remote.put('0')
+            elif iteration[0] == 8:
+                self.assertTrue(app.hdmi_audio_enabled.is_set())
+                cec.put(('standby', None))
+            elif iteration[0] == 9:
+                self.assertFalse(app.hdmi_audio_enabled.is_set())
+                cec.put(('power', 0))  # TV remote power-on, with no new routing message.
+            else:
+                self.assertTrue(app.hdmi_audio_enabled.is_set())
+                stop.set()
+            return False
+
+        with patch.object(app, 'stop', stop), patch.object(stop, 'wait', side_effect=wait), \
+                patch.object(app, 'remote_events', remote), patch.object(app, 'cec_events', cec), \
+                patch.object(app, 'cec_commands', commands), patch.object(app, 'last_audio_activity', 0), \
+                patch.object(app, 'TVPower', wraps=TVPower), \
+                patch.object(app, 'SettingsWorker') as settings, \
+                patch.object(app, 'Screen', MagicMock()) as screen, \
+                patch.object(app, 'Output', MagicMock()) as outputs, \
+                patch.object(app, 'LyricsController') as lyrics, \
+                patch.object(app, 'PhotoLibrary', return_value=library), patch.object(app, 'PhotoFrames'), \
+                patch.object(app, 'Departures') as departures, \
+                patch.object(app.threading, 'Thread', side_effect=threads), \
+                patch.object(app.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(app.os.path, 'exists', return_value=True):
+            settings.return_value.snapshot.return_value = TVSettings(idle_timeout=0)
+            outputs.return_value.__enter__.return_value = output
+            lyrics.return_value.is_playing.side_effect = lambda now: running[0]
+            lyrics.return_value.line.return_value = ''
+            lyrics.return_value.top_text.return_value = None
+            lyrics.return_value.status.return_value = None
+            lyrics.return_value.delay_info.return_value = None
+            departures.return_value.snapshot.return_value = ((), '', None)
+            app.main()
+        screen.assert_called_once()
+        outputs.assert_called_once()
+        for thread in threads:
+            thread.start.assert_called_once()
+        self.assertEqual(list(commands.queue), ['cancel'])  # 0 cancels earlier pending wake
+        self.assertEqual([c.args[0] for c in output.set_enabled.call_args_list], [False, True, False, True, False, True, False, True])
+
+    def test_spotify_starts_before_display_initialization_and_can_wake_an_absent_tv(self):
+        import threading
+        clock, iteration, playing = [100.], [0], [False]
+        stop = threading.Event()
+        threads = [Mock(ident=1) for _ in range(3)]
+        commands = queue.Queue()
+        screens, outputs = MagicMock(), MagicMock()
+        screens.return_value.__enter__.side_effect = [OSError('TV is off'), MagicMock()]
+        library = Mock(events=queue.SimpleQueue())
+
+        def wait(_):
+            iteration[0] += 1
+            clock[0] += 3
+            if iteration[0] == 1:
+                for thread in threads:
+                    thread.start.assert_called_once()
+                outputs.assert_not_called()
+                self.assertFalse(app.hdmi_audio_enabled.is_set())
+                playing[0] = True
+            else:
+                self.assertTrue(app.hdmi_audio_enabled.is_set())
+                stop.set()
+            return False
+
+        with patch.object(app, 'stop', stop), patch.object(stop, 'wait', side_effect=wait), \
+                patch.object(app, 'remote_events', queue.SimpleQueue()), \
+                patch.object(app, 'cec_events', queue.SimpleQueue()), \
+                patch.object(app, 'cec_commands', commands), patch.object(app, 'last_audio_activity', 0), \
+                patch.object(app, 'SettingsWorker') as settings, \
+                patch.object(app, 'Screen', screens), patch.object(app, 'Output', outputs), \
+                patch.object(app, 'LyricsController') as lyrics, \
+                patch.object(app, 'PhotoLibrary', return_value=library), patch.object(app, 'PhotoFrames'), \
+                patch.object(app, 'Departures') as departures, \
+                patch.object(app.threading, 'Thread', side_effect=threads), \
+                patch.object(app.time, 'monotonic', side_effect=lambda: clock[0]), \
+                patch.object(app.os.path, 'exists', return_value=True):
+            settings.return_value.snapshot.return_value = TVSettings()
+            lyrics.return_value.is_playing.side_effect = lambda now: playing[0]
+            lyrics.return_value.line.return_value = ''
+            lyrics.return_value.top_text.return_value = None
+            lyrics.return_value.status.return_value = None
+            lyrics.return_value.delay_info.return_value = None
+            departures.return_value.snapshot.return_value = ((), '', None)
+            app.main()
+        self.assertEqual(list(commands.queue), ['wake'])
+        self.assertEqual(screens.call_count, 2)
+        outputs.assert_called_once()
+        for thread in threads:
+            thread.start.assert_called_once()
 
 
 if __name__ == "__main__":

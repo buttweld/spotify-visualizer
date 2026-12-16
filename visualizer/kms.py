@@ -41,6 +41,11 @@ class Plane:
         self.lib.kms_show.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
                                     ctypes.c_uint32, ctypes.c_size_t]
         self.lib.kms_show.restype = ctypes.c_int
+        try:
+            self.lib.kms_set_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            self.lib.kms_set_enabled.restype = ctypes.c_int
+        except AttributeError as exc:
+            raise KmsError("KMS helper lacks HDMI power support. Rebuild with scripts/build_kms.py.") from exc
         self.lib.kms_error.argtypes = [ctypes.c_void_p]
         self.lib.kms_error.restype = ctypes.c_char_p
         self.lib.kms_plane_id.argtypes = [ctypes.c_void_p]
@@ -70,6 +75,12 @@ class Plane:
         if result:
             message = self.lib.kms_error(self.context).decode("utf-8", "replace")
             raise KmsError(f"KMS presentation failed: {message}")
+
+    def set_enabled(self, enabled):
+        result = self.lib.kms_set_enabled(self.context, int(enabled))
+        if result:
+            message = self.lib.kms_error(self.context).decode("utf-8", "replace")
+            raise KmsError(f"HDMI power change failed: {message}")
 
     def close(self):
         if self.context:

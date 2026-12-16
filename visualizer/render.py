@@ -12,6 +12,7 @@ class Output:
         self.screen = screen
         self.size = tuple(screen.get_screen_size())
         self.plane = Plane(screen, sizes or (c.IDLE_SIZE, c.SPECTRUM_SIZE, c.PHOTOS_SIZE, c.DEPARTURES_SIZE))
+        self.enabled = True
         self._source = None
         self._frames = 0
         self._present_seconds = 0.0
@@ -24,7 +25,15 @@ class Output:
             self.plane.close()
             raise
 
+    def set_enabled(self, enabled):
+        if self.enabled != enabled:
+            self.plane.set_enabled(enabled)
+            self.enabled = enabled
+            print(f"HDMI stream: {'on' if enabled else 'off'}", flush=True)
+
     def show(self, frame):
+        if not self.enabled:
+            return
         started = time.monotonic()
         self.plane.show(frame)
         finished = time.monotonic()

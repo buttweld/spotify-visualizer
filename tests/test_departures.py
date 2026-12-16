@@ -36,11 +36,10 @@ class SettingsTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_stops(path)
 
-    def test_checked_in_example_order_and_modes(self):
+    def test_checked_in_example_is_valid_without_fixing_user_stop_choices(self):
         stops = load_stops('examples/stops.json')
-        self.assertEqual(stops[2].name, 'Jakobertor')
-        self.assertEqual(stops[2].lines, ('33',))
-        self.assertEqual(stops[3].transport, ('regional_train',))
+        self.assertTrue(stops)
+        self.assertTrue(all(stop.name and 1 <= stop.entries <= 100 for stop in stops))
 
 
 class ApiTests(unittest.TestCase):
@@ -231,7 +230,7 @@ class ControllerTests(unittest.TestCase):
 class RendererTests(unittest.TestCase):
     def test_four_stops_paginate_with_padding_and_frame_cache_refreshes_countdown(self):
         screen = DepartureScreen()
-        boards = tuple(Board(stop, tuple(row(minutes=i+3) for i in range(4)), '') for stop in load_stops('examples/stops.json'))
+        boards = tuple(Board(stop, tuple(row(minutes=i+3) for i in range(4)), '') for stop in (Stop(name, 4) for name in ('First', 'Second', 'Third', 'Fourth')))
         frame = screen.frame(boards, now=NOW)
         self.assertEqual(frame.shape, (1080, 1920, 4))
         self.assertEqual(screen.page_count, 2)

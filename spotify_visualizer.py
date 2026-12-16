@@ -9,6 +9,7 @@ Start this program before initiating Spotify Connect playback.
 """
 
 from collections import deque
+from contextlib import ExitStack
 import os
 import getpass
 import re
@@ -19,6 +20,7 @@ import signal
 import threading
 import textwrap
 import time
+from datetime import datetime, timezone
 import numpy as np
 from drm_display import Screen
 from PIL import Image, ImageDraw, ImageFont
@@ -28,6 +30,8 @@ from visualizer.eggs import EggOverlay, EggPlayer
 from hdmi_cec import monitor_cec
 from visualizer.state import DisplayState, Mode
 from visualizer.render import Output, Spectrum
+from visualizer.kms import KmsError
+from visualizer.tv import SettingsWorker, TVPower
 from visualizer.lyrics.controller import LyricsController
 from visualizer.lyrics.render import FONT
 from visualizer.photos.controller import PhotoLibrary, PhotoFrames
@@ -58,6 +62,9 @@ visual_delay_info_until = 0.0
 
 eggs = EggOverlay(EggPlayer(SPECTRUM_SIZE, FPS, RATE, CHANNELS), EGGS_DIR)
 remote_events = queue.SimpleQueue()
+cec_events = queue.SimpleQueue()
+cec_commands = queue.Queue(maxsize=8)
+hdmi_audio_enabled = threading.Event()
 
 
 def handle_cec_press(button):
@@ -211,16 +218,22 @@ def audio_worker():
                     stdin=subprocess.PIPE,
                     bufsize=0,
                 )
+                os.set_blocking(player.stdin.fileno(), False)
                 print("HDMI audio ready; waiting for Spotify or egg audio", flush=True)
                 buffer.fill(0)
 
                 while not stop.is_set():
+                    chunk_started = time.monotonic()
                     pcm = read_chunk(fifo, chunk_bytes)
                     if pcm is None:
                         break
 
                     # Feed audio first. An ALSA write may block until there is room.
-                    write_pcm(player.stdin, eggs.audio(pcm), stop)
+                    sent = write_pcm(player.stdin, eggs.audio(pcm), stop, hdmi_audio_enabled)
+                    if not sent:
+                        # With HDMI stopped there is no ALSA clock to pace input.
+                        # Keep draining Spotify at its sample rate, never build a backlog.
+                        stop.wait(max(0, HOP/RATE-(time.monotonic()-chunk_started)))
 
                     samples = np.frombuffer(pcm, dtype="<i2")
                     mono = samples.reshape(-1, CHANNELS).mean(axis=1)
@@ -275,6 +288,9 @@ def main():
         raise FileNotFoundError(f"FIFO does not exist: {FIFO}")
 
     stop.clear()
+    hdmi_audio_enabled.clear()
+    tv_settings = SettingsWorker(DEPARTURES_STOPS)
+    power = TVPower(time.monotonic())
     library = PhotoLibrary(PHOTO_CACHE, PHOTO_TOKEN, PHOTOS_SIZE, stop)
     photo_frames = PhotoFrames(PHOTOS_SIZE)
     departures = Departures(DEPARTURES_STOPS, DEPARTURES_REFRESH, DEPARTURES_ENTRIES,
@@ -285,23 +301,27 @@ def main():
                               LYRICS_DELAY_STEP_MS, SONG_INFO_SECONDS)
     audio_thread = threading.Thread(target=audio_worker, daemon=True, name="audio")
     cec_thread = threading.Thread(
-        target=monitor_cec, args=(handle_cec_press, stop, CEC_DEVICE), daemon=True,
+        target=monitor_cec, args=(handle_cec_press, stop, CEC_DEVICE),
+        kwargs={"on_event": cec_events.put, "commands": cec_commands}, daemon=True,
     )
     info_updates = queue.SimpleQueue()
     info_thread = threading.Thread(target=network_worker, args=(info_updates,), daemon=True)
     try:
-        # Keep this DRM object alive for every screen. Reopening it changes HDMI
-        # clocks on some TVs, which can interrupt the independent ALSA stream.
-        with Screen(device=DRM_DEVICE, width=HDMI_SIZE[0], height=HDMI_SIZE[1]) as screen, Output(screen) as output:
-            print(f"HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}; departures {DEPARTURES_SIZE}", flush=True)
+        # Acquire DRM only when visible. Spotify and CEC must work even when
+        # the TV is off at boot or a hotplug temporarily removes the display.
+        with ExitStack() as displays:
+            output = None
+            hdmi_enabled = False
+            next_hdmi_attempt = 0.0
+            hdmi_error = None
             state = DisplayState(time.monotonic(), IDLE_TIMEOUT, PHOTO_INTERVAL, PHOTO_INTERVAL_STEP)
             spectrum = Spectrum(SPECTRUM_SIZE)
             connection_info = [f"Spotify Connect: {DEVICE_NAME}", "SSH: detecting network…"]
-            output.show(draw_idle_screen(*IDLE_SIZE, connection_info=connection_info))
             lyrics.start()
             audio_thread.start()
             cec_thread.start()
             info_thread.start()
+            tv_settings.start()
             departures.start()
             library.start()
             library.select()
@@ -322,6 +342,29 @@ def main():
                 with lock:
                     activity = last_audio_activity
                     target = delayed_spectrum(now)
+                while True:
+                    try:
+                        event = cec_events.get_nowait()
+                        previous_tv = (power.tv_on, power.selected, power.physical)
+                        power.event(event, now)
+                        if previous_tv != (power.tv_on, power.selected, power.physical):
+                            print(f'TV CEC: {event}; power={power.tv_on}, Pi selected={power.selected}', flush=True)
+                    except queue.Empty:
+                        break
+                playing = lyrics.is_playing(now) or now-activity < PLAYBACK_ACTIVE_WINDOW
+                settings = tv_settings.snapshot()
+                for action, reason in power.tick(now, datetime.now(timezone.utc), state.mode, playing, settings, eggs.visible):
+                    if action == 'departures':
+                        print('TV schedule: opening timetable', flush=True)
+                        state.switch(Mode.DEPARTURES, now)
+                    elif action == 'spectrum':
+                        state.switch(Mode.SPECTRUM, now)
+                    else:
+                        print(f'TV {action}: {reason}', flush=True)
+                        try:
+                            cec_commands.put_nowait(action)
+                        except queue.Full:
+                            print('CEC command queue full; command discarded.', flush=True)
                 if eggs.tick(state, now, activity, PLAYBACK_ACTIVE_WINDOW):
                     last_key = None
                 while True:
@@ -329,6 +372,20 @@ def main():
                         button = remote_events.get_nowait()
                     except queue.Empty:
                         break
+                    if button == "0":
+                        off = power.toggle_hdmi(now)
+                        print(f'HDMI test toggle: {"off" if off else "on"}', flush=True)
+                        if off:
+                            # Cancel earlier wake requests before testing HDMI-off.
+                            while True:
+                                try:
+                                    cec_commands.get_nowait()
+                                except queue.Empty:
+                                    break
+                            cec_commands.put_nowait('cancel')
+                        last_key = None
+                        continue
+                    power.user_input(now)
                     if eggs.handle_button(button, state, now, activity, PLAYBACK_ACTIVE_WINDOW):
                         last_key = None
                         continue
@@ -389,7 +446,45 @@ def main():
                             menu_revision += 1
                     elif kind == "selected" and paths and state.mode == Mode.IDLE and not eggs.visible:
                         state.switch(Mode.PHOTOS, now)
-                departures.set_active(state.mode == Mode.DEPARTURES and not eggs.visible)
+                desired_hdmi = power.visible
+                if output is None and now >= next_hdmi_attempt:
+                    try:
+                        with ExitStack() as pending:
+                            screen = pending.enter_context(Screen(device=DRM_DEVICE, width=HDMI_SIZE[0], height=HDMI_SIZE[1]))
+                            candidate = pending.enter_context(Output(screen))
+                            displays.enter_context(pending.pop_all())
+                            output = candidate
+                    except Exception as exc:
+                        if str(exc) != hdmi_error:
+                            print(f'HDMI initialization: {exc}; retrying while Spotify stays available.', flush=True)
+                            hdmi_error = str(exc)
+                        next_hdmi_attempt = now+2
+                    else:
+                        print(f'HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}; departures {DEPARTURES_SIZE}', flush=True)
+                        hdmi_enabled = True
+                        if desired_hdmi:
+                            hdmi_audio_enabled.set()
+                        last_key = None
+                if output is not None and desired_hdmi != hdmi_enabled and now >= next_hdmi_attempt:
+                    # Stop audio writes before removing HDMI clocks. Resume writes
+                    # only after the same DRM owner has successfully restored output.
+                    hdmi_audio_enabled.clear()
+                    try:
+                        output.set_enabled(desired_hdmi)
+                    except KmsError as exc:
+                        print(f'{exc}; retrying in two seconds.', flush=True)
+                        next_hdmi_attempt = now+2
+                    else:
+                        hdmi_enabled = desired_hdmi
+                        if hdmi_enabled:
+                            hdmi_audio_enabled.set()
+                            state.next_photo_at = now+state.interval
+                        last_key = None
+                departures.set_active(hdmi_enabled and desired_hdmi and state.mode == Mode.DEPARTURES and not eggs.visible)
+                if not hdmi_enabled or not desired_hdmi:
+                    last_key = None
+                    stop.wait(.05)
+                    continue
                 if eggs.visible:
                     if eggs.frame is not None:
                         output.show(eggs.frame)
@@ -443,6 +538,8 @@ def main():
         print("\nStopping...", flush=True)
     finally:
         stop.set()
+        hdmi_audio_enabled.clear()
+        tv_settings.close()
         eggs.close()
         lyrics.close()
         departures.close()

@@ -133,6 +133,13 @@ class LyricsController:
             print("Lyrics: track_changed ignored; check ITEM_TYPE=Track, TRACK_ID, NAME, "
                   "ARTISTS, DURATION_MS and event timestamp.", flush=True)
 
+    def is_playing(self, now):
+        """Keep power management aware of playback through silent song passages."""
+        with self.guard:
+            return bool(self.playback.track and self.playback.playing
+                        and self.playback.positioned
+                        and self.playback.position(now) < self.playback.track.duration_ms)
+
     def _check_waiting(self, now):
         if not self.wait_notice and now - self.started_at >= 30:
             with self.guard:

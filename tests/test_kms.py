@@ -16,6 +16,7 @@ class PlaneTests(unittest.TestCase):
         self.lib = Mock()
         self.lib.kms_open.side_effect = self.open
         self.lib.kms_show.return_value = 0
+        self.lib.kms_set_enabled.return_value = 0
         self.lib.kms_close.return_value = 0
         self.lib.kms_plane_id.return_value = 100
         self.lib.kms_error.return_value = b"no scaling plane"
@@ -48,6 +49,18 @@ class PlaneTests(unittest.TestCase):
         plane = Plane(self.screen, [(1920,1080), (480,270), (1280,720), (1600,900)])
         self.assertEqual(len(self.dimensions), 8)
         plane.show(np.zeros((900,1600,4), dtype=np.uint8))
+        plane.close()
+
+    def test_hdmi_power_uses_existing_native_context_and_surfaces_failures(self):
+        plane = Plane(self.screen, [(1920,1080)])
+        plane.set_enabled(False)
+        self.assertEqual(self.lib.kms_set_enabled.call_args.args[1], 0)
+        plane.set_enabled(True)
+        self.assertEqual(self.lib.kms_set_enabled.call_args.args[1], 1)
+        self.lib.kms_set_enabled.return_value = -22
+        with self.assertRaisesRegex(KmsError, "HDMI power change failed"):
+            plane.set_enabled(False)
+        self.screen.close.assert_not_called()
         plane.close()
 
     def test_failed_preflight_releases_partial_context(self):

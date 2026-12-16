@@ -8,7 +8,9 @@
 #include "../../native/kms_plane.c"
 #include <assert.h>
 
-typedef struct { uint64_t values[NPROPS]; } FakeRequest;
+typedef struct { uint64_t values[NPROPS]; bool power; uint64_t enabled; } FakeRequest;
+static unsigned power_commits;
+static bool hdmi_enabled = true;
 static uint32_t scanout_fb, presented[8];
 static unsigned present_count, removed;
 static bool reject_commit;
@@ -18,7 +20,13 @@ drmModeAtomicReq *test_atomic_alloc(void) {
 }
 
 int test_atomic_add(drmModeAtomicReq *request, uint32_t object, uint32_t property, uint64_t value) {
-    assert(object == 9); /* only the chosen overlay plane */
+    if (object == 42) {
+        assert(property == 22);
+        ((FakeRequest *)request)->power = true;
+        ((FakeRequest *)request)->enabled = value;
+        return 0;
+    }
+    assert(object == 9); /* frame uploads affect only the chosen overlay plane */
     assert(property >= 1 && property <= NPROPS);
     ((FakeRequest *)request)->values[property - 1] = value;
     return 0;
@@ -27,6 +35,16 @@ int test_atomic_add(drmModeAtomicReq *request, uint32_t object, uint32_t propert
 int test_atomic_commit(int fd, drmModeAtomicReq *request, uint32_t flags, void *data) {
     (void)fd;
     (void)data;
+    if (((FakeRequest *)request)->power) {
+        assert(flags == DRM_MODE_ATOMIC_ALLOW_MODESET);
+        if (reject_commit) {
+            errno = EINVAL;
+            return -1;
+        }
+        hdmi_enabled = ((FakeRequest *)request)->enabled;
+        ++power_commits;
+        return 0;
+    }
     assert(!(flags & DRM_MODE_ATOMIC_ALLOW_MODESET));
     const uint64_t *values = ((const FakeRequest *)request)->values;
     if (reject_commit) {
@@ -67,6 +85,8 @@ int main(void) {
     ctx->fd = -1;
     ctx->plane = 9;
     ctx->crtc = 42;
+    ctx->active_prop = 22;
+    ctx->powered = true;
     ctx->count = MAX_SIZES;
     for (unsigned i = 0; i < NPROPS; ++i)
         ctx->props[i] = i + 1;
@@ -115,9 +135,20 @@ int main(void) {
     reject_commit = false;
     assert(kms_show(ctx, pixels, 700, 400, 720 * 4) < 0);
     assert(kms_show(ctx, pixels, 720, 400, 1) < 0);
+    uint32_t previous_fb = scanout_fb;
+    assert(kms_set_enabled(ctx, 0) == 0);
+    assert(!hdmi_enabled && !ctx->powered && scanout_fb == previous_fb);
+    assert(kms_show(ctx, pixels, 720, 400, 720 * 4) == -EAGAIN);
+    assert(kms_set_enabled(ctx, 0) == 0 && power_commits == 1);
+    reject_commit = true;
+    assert(kms_set_enabled(ctx, 1) < 0 && !ctx->powered);
+    reject_commit = false;
+    assert(kms_set_enabled(ctx, 1) == 0);
+    assert(hdmi_enabled && ctx->powered && scanout_fb == previous_fb && power_commits == 2);
+    assert(kms_show(ctx, pixels, 720, 400, 720 * 4) == 0);
     free(pixels);
     assert(kms_close(ctx) == 0);
     assert(scanout_fb == 0 && removed == 2);
-    puts("Native KMS tests passed: native-size uploads, pitch padding, double buffers, plane-only commits, failure handling and cleanup.");
+    puts("Native KMS tests passed: native-size uploads, pitch padding, double buffers, plane-only commits, failure handling, HDMI power and cleanup.");
     return 0;
 }

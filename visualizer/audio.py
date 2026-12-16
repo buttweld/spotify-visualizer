@@ -50,11 +50,20 @@ class PCMInput:
         self._pending.clear()
 
 
-def write_pcm(sink, pcm, stop):
+def write_pcm(sink, pcm, stop, enabled=None):
     """Forward a complete PCM chunk, handling partial pipe writes."""
     outgoing = memoryview(pcm)
     while outgoing and not stop.is_set():
-        written = sink.write(outgoing)
+        if enabled is not None and not enabled.is_set():
+            return False
+        try:
+            written = sink.write(outgoing)
+        except BlockingIOError:
+            written = None
+        if written is None and enabled is not None:
+            select.select([], [sink.fileno()], [], .02)
+            continue
         if not written:
             raise BrokenPipeError("HDMI audio pipe closed")
         outgoing = outgoing[written:]
+    return not outgoing

@@ -41,6 +41,29 @@ class PCMTransportTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 os.fstat(fd)
 
+    def test_full_audio_pipe_is_interruptible_when_hdmi_stops(self):
+        read_fd, write_fd = os.pipe()
+        stop, enabled = threading.Event(), threading.Event()
+        enabled.set()
+        os.set_blocking(write_fd, False)
+        try:
+            while True:
+                try:
+                    os.write(write_fd, b'x' * 4096)
+                except BlockingIOError:
+                    break
+            with os.fdopen(write_fd, 'wb', buffering=0) as sink:
+                result = []
+                thread = threading.Thread(target=lambda: result.append(write_pcm(sink, b'new PCM', stop, enabled)))
+                thread.start()
+                enabled.clear()
+                thread.join(.5)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(result, [False])
+                stop.set()
+        finally:
+            os.close(read_fd)
+
     def test_partial_writes_forward_every_byte_and_closed_sink_raises(self):
         output = bytearray()
         sink = Mock()

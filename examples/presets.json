@@ -1,0 +1,9 @@
+{
+  "presets": [
+    {"name": "Resume", "uri": null, "shuffle": null, "repeat": null, "volume_percent": null, "max_playback_minutes": null},
+    {"name": "Morning Jazz", "uri": "spotify:playlist:PLAYLIST_ID", "shuffle": true, "repeat": "context", "volume_percent": 40, "max_playback_minutes": 30},
+    {"name": "Pink Floyd", "uri": "spotify:artist:ARTIST_ID", "shuffle": true, "repeat": "off", "volume_percent": 40},
+    {"name": "Favourite Album", "uri": "spotify:album:ALBUM_ID", "shuffle": false, "repeat": "off", "volume_percent": 40, "offset": 0},
+    {"name": "Favourite Song", "uri": "spotify:album:ALBUM_ID", "offset": 0, "shuffle": null, "repeat": "track", "volume_percent": 40}
+  ]
+}

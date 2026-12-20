@@ -1,12 +1,13 @@
 """TV schedule settings and power policy, independent of CEC and KMS I/O."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, time as wall_time
-import json
 from pathlib import Path
 import threading
 from zoneinfo import ZoneInfo
 
 from .state import Mode
+from .settings import read_config
+from .spotify.settings import SpotifySettings, AlarmSettings, parse_settings
 
 DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
 
@@ -23,10 +24,12 @@ class TVSettings:
     idle_timeout: float = 1800
     timezone: str = 'Europe/Berlin'
     schedule: tuple = ()
+    spotify: SpotifySettings = SpotifySettings()
+    alarm: AlarmSettings = AlarmSettings()
 
 
 def load_settings(path):
-    data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    data = read_config(path)
     if not isinstance(data, dict) or not isinstance(data.get('tv', {}), dict):
         raise ValueError('tv must be an object')
     tv = data.get('tv', {})
@@ -56,7 +59,8 @@ def load_settings(path):
         if times[0] == times[1]:
             raise ValueError('Schedule on and off times must differ')
         schedule.append(Schedule(*times, tuple(DAYS.index(day) for day in days)))
-    return TVSettings(float(minutes)*60, timezone, tuple(schedule))
+    spotify, alarm = parse_settings(data)
+    return TVSettings(float(minutes)*60, timezone, tuple(schedule), spotify, alarm)
 
 
 def describe_settings(settings, now):
@@ -89,6 +93,7 @@ class SettingsWorker:
         self.guard = threading.Lock()
         self.settings = TVSettings()
         self.thread = None
+        self.ready = threading.Event()
 
     def snapshot(self):
         with self.guard:
@@ -122,6 +127,7 @@ class SettingsWorker:
                 if str(exc) != previous_error:
                     print(f'TV settings: {exc}; keeping previous settings.', flush=True)
                     previous_error = str(exc)
+            self.ready.set()
             self.stop.wait(5)
 
     def close(self):
@@ -275,7 +281,7 @@ class TVPower:
             self.started_windows = {item for item in self.started_windows if item[:10] >= oldest}
         if new_window:
             self.scheduled = True
-            if not playing:
+            if not playing or settings.alarm.enabled:
                 self.actions.append(('departures', 'schedule'))
                 self.wake(now, 'schedule')
         if not window and self.scheduled:
@@ -287,7 +293,10 @@ class TVPower:
         self.window = window
         if started:
             if not self.visible or self.tv_on is not True:
-                self.actions.append(('spectrum', 'Spotify started'))
+                # Alarm audio may arrive before the TV reports that its
+                # scheduled wake completed. Keep the requested timetable.
+                if not (window and settings.alarm.enabled and self.scheduled):
+                    self.actions.append(('spectrum', 'Spotify started'))
                 self.wake(now, 'Spotify started')
             self.last_input = now
         if playing or egg:

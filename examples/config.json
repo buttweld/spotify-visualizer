@@ -12,5 +12,16 @@
     "schedule": [
       {"enabled": false, "on": "07:00", "off": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"]}
     ]
+  },
+  "spotify": {
+    "client_id": "",
+    "redirect_uri": "http://127.0.0.1:8888/callback",
+    "device_name": "",
+    "device_id": ""
+  },
+  "alarm": {
+    "enabled": false,
+    "preset": "Resume",
+    "max_playback_minutes": null
   }
 }

@@ -1,10 +1,12 @@
 """Validated photo downloads and atomic publication of persistent selections."""
 import os
+import errno
 from pathlib import Path
-import tempfile
+import shutil
 from PIL import Image
 from .api import DemoError
 from .render import instruction_frame
+from ..settings import write_text
 
 def prepare_photos(picker, session_id, directory, show=None, progress=None, stop=None):
     paths = []
@@ -35,17 +37,36 @@ def prepare_photos(picker, session_id, directory, show=None, progress=None, stop
         raise DemoError("No displayable photos selected. Restart and choose photos, not videos.")
     return paths
 
+def append_selection(cache_dir, directory, paths, stop=None):
+    """New photos first, then existing photos, without changing the old marker.
+
+    Hard links reuse the cached bytes while keeping the new directory complete.
+    Copy only on filesystems that cannot link. Publication remains atomic.
+    """
+    try:
+        previous = cached_photos(cache_dir)
+    except DemoError:
+        previous = []
+    combined = list(paths)
+    index = max((int(p.stem) for p in Path(directory).glob('*.photo') if p.stem.isdigit()), default=-1)+1
+    for path in previous:
+        if stop is not None and stop.is_set():
+            raise DemoError('Photo selection cancelled; keeping previous photos.')
+        target = Path(directory) / f'{index}.photo'
+        try:
+            os.link(path, target)
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EOPNOTSUPP):
+                raise
+            shutil.copyfile(path, target)
+        combined.append(target)
+        index += 1
+    return combined
+
+
 def remember_selection(cache_dir, directory):
     """Publish a completed selection without replacing an earlier cache on failure."""
-    marker = cache_dir / "google-photos-latest.txt"
-    fd, temporary = tempfile.mkstemp(dir=cache_dir, prefix=".photos-latest-")
-    try:
-        with os.fdopen(fd, "w") as stream:
-            stream.write(Path(directory).name)
-        os.replace(temporary, marker)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    write_text(cache_dir / "google-photos-latest.txt", Path(directory).name)
 
 def cached_photos(cache_dir, directory=None):
     if directory is None:

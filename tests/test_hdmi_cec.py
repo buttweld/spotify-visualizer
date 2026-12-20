@@ -10,6 +10,17 @@ from hdmi_cec import PressDetector, monitor_cec
 
 
 class PressDetectorTests(unittest.TestCase):
+    def test_transport_buttons_from_tv_monitor_and_hold_suppression(self):
+        detector = PressDetector()
+        for code, name in ((0x44, 'play'), (0x45, 'stop'), (0x46, 'pause'),
+                           (0x48, 'rewind'), (0x49, 'fast-forward')):
+            detector.feed('USER_CONTROL_RELEASED (0x45)', 0)
+            detector.feed('USER_CONTROL_PRESSED (0x44):', 0)
+            self.assertEqual(detector.feed(f'ui-cmd: {name} (0x{code:02x})', 0), name)
+            self.assertIsNone(detector.feed(f'04:44:{code:02x}', .1))
+            detector.feed('USER_CONTROL_RELEASED (0x45)', .2)
+            self.assertEqual(detector.feed(f'04:44:{code:02x}', .3), name)
+
     def test_named_and_multiline_messages(self):
         detector = PressDetector()
         self.assertIsNone(detector.feed("USER_CONTROL_PRESSED (0x44):", 0))

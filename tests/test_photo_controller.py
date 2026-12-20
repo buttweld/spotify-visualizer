@@ -11,7 +11,7 @@ from PIL import Image
 
 from visualizer.photos import controller
 from visualizer.photos.api import DemoError
-from visualizer.photos.cache import cached_photos, remember_selection
+from visualizer.photos.cache import append_selection, cached_photos, remember_selection
 
 
 class SelectionTests(unittest.TestCase):
@@ -56,7 +56,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(cached_photos(self.cache), [self.photo])
         self.picker.delete.assert_called_once_with("session")
 
-    def test_success_replaces_marker_only_after_all_downloads_and_keeps_previous_bytes(self):
+    def test_success_appends_old_photos_and_publishes_only_after_downloads(self):
         self.picker.items.return_value = [{"id": "new"}]
 
         def download(item, path):
@@ -69,7 +69,10 @@ class SelectionTests(unittest.TestCase):
         latest = cached_photos(self.cache)
         self.assertNotEqual(latest, [self.photo])
         self.assertTrue(self.photo.exists())
-        self.assertEqual(len(latest), 1)
+        self.assertEqual(len(latest), 2)
+        with Image.open(latest[0]) as image:
+            self.assertEqual(image.getpixel((0, 0)), (0, 0, 255))
+        self.assertEqual(latest[1].read_bytes(), self.photo.read_bytes())
         events = []
         while not self.library.events.empty():
             events.append(self.library.events.get_nowait()[0])
@@ -87,6 +90,33 @@ class SelectionTests(unittest.TestCase):
             self.library._select_once()
         self.assertEqual(cached_photos(self.cache), [self.photo])
         self.assertEqual([p for p in self.cache.glob("google-photos-*") if p.is_dir()], [self.photo.parent])
+
+    def test_multiple_additions_survive_restart_with_new_photos_first(self):
+        for number, color in enumerate(('blue', 'green')):
+            directory = self.cache/f'google-photos-new{number}'
+            directory.mkdir()
+            photo = directory/'0.photo'
+            Image.new('RGB', (10, 10), color).save(photo, format='PNG')
+            paths = append_selection(self.cache, directory, [photo])
+            remember_selection(self.cache, directory)
+            self.assertEqual(paths, cached_photos(self.cache))
+        latest = cached_photos(self.cache)
+        self.assertEqual(len(latest), 3)
+        colors = []
+        for path in latest:
+            with Image.open(path) as image:
+                colors.append(image.getpixel((0, 0)))
+        self.assertEqual(colors, [(0, 128, 0), (0, 0, 255), (255, 0, 0)])
+
+    def test_failed_merge_does_not_publish_or_damage_previous_collection(self):
+        self.picker.items.return_value = [{'id': 'new'}]
+        self.picker.download.side_effect = lambda item, path: Image.new('RGB', (10, 10), 'blue').save(path, format='PNG')
+        with patch.object(controller, 'wait_for_selection'), \
+                patch('visualizer.photos.cache.os.link', side_effect=OSError('disk error')):
+            with self.assertRaises(OSError):
+                self.library._select_once()
+        self.assertEqual(cached_photos(self.cache), [self.photo])
+        self.assertEqual([p for p in self.cache.glob('google-photos-*') if p.is_dir()], [self.photo.parent])
 
     def test_worker_turns_failure_into_fallback_event(self):
         self.library.commands.put("select")

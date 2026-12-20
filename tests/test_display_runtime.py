@@ -74,16 +74,20 @@ class RuntimeTests(unittest.TestCase):
             now[0] += .1
             if waits[0] == 1:
                 app.last_audio_activity = now[0]  # first sound -> spectrum
+                events.put('play')
                 events.put("right")  # lyric delay while spectrum is visible
             elif waits[0] == 2:
                 events.put("okay")  # spectrum -> photos
+                events.put('pause')
             elif waits[0] == 3:
+                events.put('fast-forward')
                 events.put("up")
                 events.put("right")
             elif waits[0] == 4:
                 now[0] += 2  # label expires without a photo change
             elif waits[0] == 5:
                 events.put("okay")  # photos -> departures
+                events.put('rewind')
             elif waits[0] == 6:
                 events.put("up")
                 events.put("down")
@@ -92,6 +96,7 @@ class RuntimeTests(unittest.TestCase):
                 library.events.put(("menu", (1, ("Cancelled", ["old session"], None))))
             elif waits[0] == 7:
                 events.put("down")  # adjust spectrum delay while idle
+                events.put('stop')
             elif waits[0] == 8:
                 now[0] += 121  # idle -> photos
             else:
@@ -107,6 +112,7 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "PhotoFrames", return_value=frames), \
                 patch.object(app, "Departures") as departures_class, \
                 patch.object(app, "LyricsController") as lyrics_class, \
+                patch.object(app, "SpotifyController") as alarms_class, \
                 patch.object(app, "SettingsWorker") as settings_class, \
                 patch.object(app, "TVPower") as power_class, \
                 patch.object(app, "Spectrum", wraps=Spectrum) as spectrum_class, \
@@ -130,6 +136,10 @@ class RuntimeTests(unittest.TestCase):
             spectrum_class.return_value = spectrum
             departures_class.return_value.snapshot.return_value = ((), "Configure stops", None)
             app.main()
+            alarms_class.return_value.start.assert_called_once()
+            alarms_class.return_value.close.assert_called_once()
+            self.assertEqual([c.args[0] for c in alarms_class.return_value.command.call_args_list],
+                             ['play', 'pause', 'fast-forward', 'rewind', 'stop'])
             departures_class.return_value.start.assert_called_once()
             active_calls = [c.args[0] for c in departures_class.return_value.set_active.call_args_list]
             self.assertIn(True, active_calls)
@@ -223,6 +233,7 @@ class EggRuntimeTests(unittest.TestCase):
                 patch.object(app, 'PhotoFrames'), \
                 patch.object(app, 'Departures') as departures_class, \
                 patch.object(app, 'LyricsController') as lyrics_class, \
+                patch.object(app, 'SpotifyController'), \
                 patch.object(app, 'SettingsWorker') as settings_class, \
                 patch.object(app, 'TVPower') as power_class, \
                 patch.object(app, 'adjust_visual_delay') as adjust, \
@@ -313,6 +324,7 @@ class TVRuntimeTests(unittest.TestCase):
                 patch.object(app, 'remote_events', remote), patch.object(app, 'cec_events', cec), \
                 patch.object(app, 'cec_commands', commands), patch.object(app, 'last_audio_activity', 0), \
                 patch.object(app, 'TVPower', wraps=TVPower), \
+                patch.object(app, 'SpotifyController'), \
                 patch.object(app, 'SettingsWorker') as settings, \
                 patch.object(app, 'Screen', MagicMock()) as screen, \
                 patch.object(app, 'Output', MagicMock()) as outputs, \
@@ -366,6 +378,7 @@ class TVRuntimeTests(unittest.TestCase):
                 patch.object(app, 'remote_events', queue.SimpleQueue()), \
                 patch.object(app, 'cec_events', queue.SimpleQueue()), \
                 patch.object(app, 'cec_commands', commands), patch.object(app, 'last_audio_activity', 0), \
+                patch.object(app, 'SpotifyController'), \
                 patch.object(app, 'SettingsWorker') as settings, \
                 patch.object(app, 'Screen', screens), patch.object(app, 'Output', outputs), \
                 patch.object(app, 'LyricsController') as lyrics, \

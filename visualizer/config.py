@@ -47,7 +47,10 @@ LYRICS_RETRY_SECONDS = 30  # transient-error retry interval; respect server back
 
 # Departure-board text sizes and spacing are native pixels at DEPARTURES_SIZE.
 DEPARTURES_SIZE = (1920, 1080)
-DEPARTURES_STOPS = Path("user/stops.json")
+USER_CONFIG = Path("user/config.json")
+SPOTIFY_PRESETS = Path("user/presets.json")
+SPOTIFY_TOKEN = Path("user/spotify-token.json")
+ALARM_STATE = Path(".cache/spotify-alarm.json")
 DEPARTURES_REFRESH = 60  # seconds between completed refresh cycles
 DEPARTURES_ENTRIES = 4  # default; override with entries on each stop
 DEPARTURES_REQUEST_LIMIT = 100  # candidates fetched before per-stop filtering

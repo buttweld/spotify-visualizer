@@ -32,6 +32,8 @@ from visualizer.state import DisplayState, Mode
 from visualizer.render import Output, Spectrum
 from visualizer.kms import KmsError
 from visualizer.tv import SettingsWorker, TVPower
+from visualizer.spotify.controller import SpotifyController
+from visualizer.spotify.api import PLAYBACK_BUTTONS
 from visualizer.lyrics.controller import LyricsController
 from visualizer.lyrics.render import FONT
 from visualizer.photos.controller import PhotoLibrary, PhotoFrames
@@ -289,11 +291,12 @@ def main():
 
     stop.clear()
     hdmi_audio_enabled.clear()
-    tv_settings = SettingsWorker(DEPARTURES_STOPS)
+    tv_settings = SettingsWorker(USER_CONFIG)
+    spotify = SpotifyController(tv_settings, SPOTIFY_PRESETS, SPOTIFY_TOKEN, ALARM_STATE, DEVICE_NAME)
     power = TVPower(time.monotonic())
     library = PhotoLibrary(PHOTO_CACHE, PHOTO_TOKEN, PHOTOS_SIZE, stop)
     photo_frames = PhotoFrames(PHOTOS_SIZE)
-    departures = Departures(DEPARTURES_STOPS, DEPARTURES_REFRESH, DEPARTURES_ENTRIES,
+    departures = Departures(USER_CONFIG, DEPARTURES_REFRESH, DEPARTURES_ENTRIES,
                             request_limit=DEPARTURES_REQUEST_LIMIT)
     departure_screen = DepartureScreen()
     lyrics = LyricsController(LYRICS_EVENT_SOCKET, LYRICS_CACHE,
@@ -322,6 +325,7 @@ def main():
             cec_thread.start()
             info_thread.start()
             tv_settings.start()
+            spotify.start()
             departures.start()
             library.start()
             library.select()
@@ -386,6 +390,9 @@ def main():
                         last_key = None
                         continue
                     power.user_input(now)
+                    if button in PLAYBACK_BUTTONS:
+                        spotify.command(button)
+                        continue
                     if eggs.handle_button(button, state, now, activity, PLAYBACK_ACTIVE_WINDOW):
                         last_key = None
                         continue
@@ -539,6 +546,7 @@ def main():
     finally:
         stop.set()
         hdmi_audio_enabled.clear()
+        spotify.close()
         tv_settings.close()
         eggs.close()
         lyrics.close()

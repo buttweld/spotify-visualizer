@@ -37,7 +37,7 @@ class SettingsTests(unittest.TestCase):
                     load_stops(path)
 
     def test_checked_in_example_is_valid_without_fixing_user_stop_choices(self):
-        stops = load_stops('examples/stops.json')
+        stops = load_stops('examples/config.json')
         self.assertTrue(stops)
         self.assertTrue(all(stop.name and 1 <= stop.entries <= 100 for stop in stops))
 
@@ -293,7 +293,7 @@ class RendererTests(unittest.TestCase):
 
     def test_missing_config_and_empty_departures_render_without_exception(self):
         screen = DepartureScreen()
-        self.assertEqual(screen.frame((), 'Configure user/stops.json', now=NOW).shape, (1080, 1920, 4))
+        self.assertEqual(screen.frame((), 'Configure user/config.json', now=NOW).shape, (1080, 1920, 4))
         screen.frame((Board(Stop('Senkelbach')),), now=NOW)
 
     def test_custom_resolution_fonts_and_disabled_automatic_paging(self):

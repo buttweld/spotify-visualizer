@@ -1,9 +1,8 @@
 """Authenticated Google Photos Picker API and desktop authorization."""
 import json
-import os
 from pathlib import Path
-import tempfile
 import time
+from ..settings import write_text
 
 WIDTH, HEIGHT = 1920, 1080
 SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
@@ -16,15 +15,7 @@ class DemoError(Exception):
 
 def save_credentials(credentials, path):
     """Replace the token atomically, with permissions set before writing secrets."""
-    path = Path(path)
-    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix="credentials-photos-")
-    try:
-        with os.fdopen(fd, "w") as stream:
-            stream.write(credentials.to_json())
-        os.replace(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    write_text(path, credentials.to_json())
 
 def authorize(args):
     try:

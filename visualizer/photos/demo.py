@@ -8,7 +8,7 @@ import time
 
 from .api import (DemoError, PhotosPicker, SETUP_URL, TOKEN_PATH, authorize,
                   load_credentials, save_credentials, wait_for_selection)
-from .cache import cached_photos, prepare_photos, remember_selection
+from .cache import append_selection, cached_photos, prepare_photos, remember_selection
 from .render import WIDTH, HEIGHT, instruction_frame, photo_frame
 from ..state import DisplayState
 SLIDE_SECONDS = 1.0
@@ -67,6 +67,7 @@ def run_demo(args):
                     ], session["pickerUri"]))
                     wait_for_selection(picker, session)
                     paths = prepare_photos(picker, session_id, directory, screen.show)
+                    paths = append_selection(args.cache_dir, directory, paths)
                     remember_selection(args.cache_dir, directory)
                     print(f"Saved {len(paths)} photos. Restart with --resume to play them again.")
                     # Keep the selection alive until all photo bytes are cached.

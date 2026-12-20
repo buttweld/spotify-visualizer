@@ -8,7 +8,7 @@ import threading
 
 from .api import (DemoError, PhotosPicker, SETUP_URL, load_credentials,
                   save_credentials, wait_for_selection)
-from .cache import cached_photos, prepare_photos, remember_selection
+from .cache import append_selection, cached_photos, prepare_photos, remember_selection
 from .render import photo_frame
 
 
@@ -125,6 +125,9 @@ class PhotoLibrary:
 
                 paths = prepare_photos(picker, session_id, directory,
                                        progress=progress, stop=self.cancel)
+                if self.cancel.is_set() or self.shutdown.is_set():
+                    return
+                paths = append_selection(self.cache_dir, directory, paths, stop=self.cancel)
                 if self.cancel.is_set() or self.shutdown.is_set():
                     return
                 remember_selection(self.cache_dir, directory)

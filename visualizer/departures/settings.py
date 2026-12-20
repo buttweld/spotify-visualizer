@@ -1,7 +1,6 @@
 """Read private stop names and optional per-stop filters from JSON."""
 from dataclasses import dataclass
-import json
-from pathlib import Path
+from ..settings import read_config
 
 TRANSPORTS = {'tram', 'bus', 'regional_train', 'suburban_train', 'metro', 'train', 'ferry', 'cable_car'}
 
@@ -15,7 +14,7 @@ class Stop:
 
 def load_stops(path, default_entries=4):
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        data = read_config(path)
     except (OSError, ValueError) as exc:
         raise ValueError(f'Cannot read {path}: {exc}') from exc
     if not isinstance(data, dict) or not isinstance(data.get('stops'), list):

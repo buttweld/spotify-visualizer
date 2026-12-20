@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 from visualizer.state import Mode
 from visualizer.tv import TVPower, TVSettings, load_settings, schedule_window, describe_settings
+from visualizer.spotify.settings import AlarmSettings
+from dataclasses import replace
 
 NOW = datetime(2026, 12, 16, 7, 0, tzinfo=ZoneInfo('Europe/Berlin'))
 
@@ -22,7 +24,7 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_validation_and_disabled_examples(self):
         self.assertEqual(settings(), TVSettings())
         self.assertEqual(settings(idle_timeout_minutes=0).idle_timeout, 0)
-        self.assertEqual(load_settings('examples/stops.json').schedule, ())
+        self.assertEqual(load_settings('examples/config.json').schedule, ())
         for invalid in ({'idle_timeout_minutes': -1}, {'timezone': 'no/such/zone'},
                         {'schedule': [{'on': '7:00', 'off': '08:00'}]},
                         {'schedule': [{'on': '07:00', 'off': '07:00'}]},
@@ -83,6 +85,24 @@ class ScheduleDiagnosticsTests(unittest.TestCase):
 
 
 class PowerTests(unittest.TestCase):
+    def test_alarm_audio_during_slow_tv_wake_keeps_departures(self):
+        power = TVPower(0)
+        power.event(('physical', 0x1000), 0)
+        power.event(('standby', None), 0)
+        config = settings(schedule=[{'on': '07:00', 'off': '08:00'}])
+        config = replace(config, alarm=AlarmSettings(enabled=True))
+        actions = power.tick(1, NOW, Mode.IDLE, False, config)
+        self.assertIn(('departures', 'schedule'), actions)
+        actions = power.tick(2, NOW, Mode.DEPARTURES, True, config)
+        self.assertFalse(any(action == 'spectrum' for action, _ in actions))
+
+    def test_alarm_window_selects_departures_during_existing_playback(self):
+        power = self.ready()
+        config = settings(schedule=[{'on': '07:00', 'off': '08:00'}])
+        config = replace(config, alarm=AlarmSettings(enabled=True))
+        actions = power.tick(1, NOW, Mode.SPECTRUM, True, config)
+        self.assertIn(('departures', 'schedule'), actions)
+
     def ready(self):
         power = TVPower(0)
         power.event(('physical', 0x1000), 0)

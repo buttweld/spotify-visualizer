@@ -19,6 +19,8 @@ KEY_FIELD = re.compile(r"\b(?:ui[-_ ]?(?:cmd|command)|key|code)\s*[:=]\s*(.+)", 
 KEY_CODES = {0x00: "okay", 0x01: "up", 0x02: "down", 0x03: "left", 0x04: "right"}
 
 KEY_CODES.update({0x20 + digit: str(digit) for digit in range(10)})
+KEY_CODES.update({0x44: 'play', 0x45: 'stop', 0x46: 'pause',
+                  0x48: 'rewind', 0x49: 'fast-forward'})
 
 
 class PressDetector:

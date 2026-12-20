@@ -1,6 +1,8 @@
 """Bounded Spotify player requests, always targeting the configured Pi."""
 import time
 
+import requests
+
 from .auth import Tokens
 from .settings import Preset
 from .transport import PlaybackRestricted, SpotifyError, log, request, response_json, retry_after

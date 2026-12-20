@@ -156,6 +156,14 @@ class AuthorizationTests(unittest.TestCase):
 
 
 class PlayerTests(unittest.TestCase):
+    def test_default_session_can_be_created_without_contacting_spotify(self):
+        player = Spotify(SpotifySettings(), Path('/unused'), 'RPiZero')
+        try:
+            self.assertIs(player.tokens.session, player.session)
+            self.assertTrue(callable(player.session.request))
+        finally:
+            player.session.close()
+
     def test_alarm_start_continues_after_http_200_non_json_command_acknowledgements(self):
         acknowledgements = []
         def acknowledge():

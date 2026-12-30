@@ -1,0 +1,7 @@
+{
+  "interval_seconds": 30,
+  "albums": [
+    {"url": "https://photos.app.goo.gl/YOUR_SHARED_ALBUM_LINK", "title": "Favourite photos"},
+    {"url": "https://photos.google.com/share/YOUR_ALBUM_ID?key=YOUR_SHARING_KEY"}
+  ]
+}

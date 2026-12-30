@@ -9,6 +9,7 @@ class Mode(Enum):
     SPECTRUM = "spectrum"
     PHOTOS = "photos"
     DEPARTURES = "departures"
+    ALBUMS = "albums"
 
 
 @dataclass

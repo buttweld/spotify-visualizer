@@ -40,6 +40,8 @@ from visualizer.photos.controller import PhotoLibrary, PhotoFrames
 from visualizer.photos.render import instruction_frame
 from visualizer.departures.controller import Departures
 from visualizer.departures.render import DepartureScreen
+from visualizer.albums.controller import SharedAlbums
+from visualizer.albums.render import AlbumScreen
 
 from visualizer.config import *
 
@@ -299,6 +301,8 @@ def main():
     departures = Departures(USER_CONFIG, DEPARTURES_REFRESH, DEPARTURES_ENTRIES,
                             request_limit=DEPARTURES_REQUEST_LIMIT)
     departure_screen = DepartureScreen()
+    albums = SharedAlbums(ALBUMS_CONFIG, ALBUMS_SIZE, ALBUM_INTERVAL)
+    album_screen = AlbumScreen(ALBUMS_SIZE)
     lyrics = LyricsController(LYRICS_EVENT_SOCKET, LYRICS_CACHE,
                               LYRICS_HTTP_TIMEOUT, LYRICS_RETRY_SECONDS, LYRICS_DELAY_MS,
                               LYRICS_DELAY_STEP_MS, SONG_INFO_SECONDS)
@@ -327,6 +331,7 @@ def main():
             tv_settings.start()
             spotify.start()
             departures.start()
+            albums.start()
             library.start()
             library.select()
 
@@ -400,6 +405,8 @@ def main():
                         state.cycle(now)
                     elif state.mode == Mode.PHOTOS:
                         state.photo_button(button, now)
+                    elif state.mode == Mode.ALBUMS:
+                        albums.button(button, now)
                     elif state.mode == Mode.DEPARTURES:
                         if button in ("up", "down"):
                             departures.request_refresh()
@@ -467,7 +474,7 @@ def main():
                             hdmi_error = str(exc)
                         next_hdmi_attempt = now+2
                     else:
-                        print(f'HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}; departures {DEPARTURES_SIZE}', flush=True)
+                        print(f'HDMI: {output.size}; idle {IDLE_SIZE}; spectrum {SPECTRUM_SIZE}; photos {PHOTOS_SIZE}; departures {DEPARTURES_SIZE}; albums {ALBUMS_SIZE}', flush=True)
                         hdmi_enabled = True
                         if desired_hdmi:
                             hdmi_audio_enabled.set()
@@ -488,6 +495,7 @@ def main():
                             state.next_photo_at = now+state.interval
                         last_key = None
                 departures.set_active(hdmi_enabled and desired_hdmi and state.mode == Mode.DEPARTURES and not eggs.visible)
+                albums.set_active(hdmi_enabled and desired_hdmi and state.mode == Mode.ALBUMS and not eggs.visible)
                 if not hdmi_enabled or not desired_hdmi:
                     last_key = None
                     stop.wait(.05)
@@ -510,6 +518,12 @@ def main():
                 elif state.mode == Mode.DEPARTURES:
                     boards, error, updated_at = departures.snapshot()
                     frame = departure_screen.frame(boards, error, monotonic=now, updated_at=updated_at)
+                    key = (state.mode, id(frame))
+                    if key != last_key:
+                        output.show(frame)
+                        last_key = key
+                elif state.mode == Mode.ALBUMS:
+                    frame = album_screen.frame(albums.snapshot(now))
                     key = (state.mode, id(frame))
                     if key != last_key:
                         output.show(frame)
@@ -551,6 +565,7 @@ def main():
         eggs.close()
         lyrics.close()
         departures.close()
+        albums.close()
         library.close()
         photo_frames.close()
         for thread in (audio_thread, cec_thread, info_thread):

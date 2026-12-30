@@ -68,6 +68,9 @@ DEPARTURES_HEADER_GAP = 16  # padding below the table-header separator
 DEPARTURES_STOP_GAP = 8  # padding on each side of the stop separator
 
 PHOTOS_SIZE = (1920, 1080)
+ALBUMS_SIZE = (1920, 1080)
+ALBUMS_CONFIG = Path("user/albums.json")
+ALBUM_INTERVAL = 30  # seconds; override with interval_seconds in albums.json
 HDMI_SIZE = (1920, 1080)
 PHOTO_INTERVAL = 30  # seconds; remote Up/Down changes this by 5 seconds
 PHOTO_INTERVAL_STEP = 5

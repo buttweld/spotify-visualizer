@@ -63,6 +63,7 @@ class RuntimeTests(unittest.TestCase):
         library.events.put(("photos", (Path("0.photo"), Path("1.photo"))))
         frames = Mock()
         frames.get.return_value = np.zeros((180, 320, 4), dtype=np.uint8)
+        albums_class = Mock()
         audio, cec, network = Mock(), Mock(), Mock()
         for thread in (audio, cec, network):
             thread.ident = 1
@@ -92,12 +93,19 @@ class RuntimeTests(unittest.TestCase):
                 events.put("up")
                 events.put("down")
                 events.put("left")  # departure page, never a lyrics adjustment
-                events.put("okay")  # departures -> idle QR
+                events.put("okay")  # departures -> shared albums
                 library.events.put(("menu", (1, ("Cancelled", ["old session"], None))))
             elif waits[0] == 7:
+                events.put("up")
+                events.put("down")
+                events.put("left")
+                events.put("right")
+            elif waits[0] == 8:
+                events.put("okay")  # shared albums -> idle QR
+            elif waits[0] == 9:
                 events.put("down")  # adjust spectrum delay while idle
                 events.put('stop')
-            elif waits[0] == 8:
+            elif waits[0] == 10:
                 now[0] += 121  # idle -> photos
             else:
                 stopped[0] = True
@@ -109,7 +117,7 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(app, "Screen", screen_class), \
                 patch.object(app, "Output") as output_class, \
                 patch.object(app, "PhotoLibrary", return_value=library), \
-                patch.object(app, "PhotoFrames", return_value=frames), \
+                patch.multiple(app, PhotoFrames=Mock(return_value=frames), SharedAlbums=albums_class), \
                 patch.object(app, "Departures") as departures_class, \
                 patch.object(app, "LyricsController") as lyrics_class, \
                 patch.object(app, "SpotifyController") as alarms_class, \
@@ -135,7 +143,13 @@ class RuntimeTests(unittest.TestCase):
             spectrum.render = Mock(wraps=spectrum.render)
             spectrum_class.return_value = spectrum
             departures_class.return_value.snapshot.return_value = ((), "Configure stops", None)
+            albums_class.return_value.snapshot.return_value = (None, 'Shared albums', 'Loading photos…', None)
             app.main()
+            albums_class.return_value.start.assert_called_once()
+            albums_class.return_value.close.assert_called_once()
+            self.assertEqual([call.args[0] for call in albums_class.return_value.button.call_args_list],
+                             ['up', 'down', 'left', 'right'])
+            self.assertIn(True, [call.args[0] for call in albums_class.return_value.set_active.call_args_list])
             alarms_class.return_value.start.assert_called_once()
             alarms_class.return_value.close.assert_called_once()
             self.assertEqual([c.args[0] for c in alarms_class.return_value.command.call_args_list],
@@ -232,6 +246,7 @@ class EggRuntimeTests(unittest.TestCase):
                 patch.object(app, 'PhotoLibrary', return_value=library), \
                 patch.object(app, 'PhotoFrames'), \
                 patch.object(app, 'Departures') as departures_class, \
+                patch.object(app, 'SharedAlbums') as albums_class, \
                 patch.object(app, 'LyricsController') as lyrics_class, \
                 patch.object(app, 'SpotifyController'), \
                 patch.object(app, 'SettingsWorker') as settings_class, \
@@ -249,6 +264,7 @@ class EggRuntimeTests(unittest.TestCase):
             lyrics_class.return_value.status.return_value = None
             lyrics_class.return_value.delay_info.return_value = None
             departures_class.return_value.snapshot.return_value = ((), '', None)
+            albums_class.return_value.snapshot.return_value = (None, 'Shared albums', 'Loading photos…', None)
             app.main()
             if mode == app.Mode.DEPARTURES:
                 active_calls = [c.args[0] for c in departures_class.return_value.set_active.call_args_list]
@@ -331,6 +347,7 @@ class TVRuntimeTests(unittest.TestCase):
                 patch.object(app, 'LyricsController') as lyrics, \
                 patch.object(app, 'PhotoLibrary', return_value=library), patch.object(app, 'PhotoFrames'), \
                 patch.object(app, 'Departures') as departures, \
+                patch.object(app, 'SharedAlbums'), \
                 patch.object(app.threading, 'Thread', side_effect=threads), \
                 patch.object(app.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(app.os.path, 'exists', return_value=True):
@@ -384,6 +401,7 @@ class TVRuntimeTests(unittest.TestCase):
                 patch.object(app, 'LyricsController') as lyrics, \
                 patch.object(app, 'PhotoLibrary', return_value=library), patch.object(app, 'PhotoFrames'), \
                 patch.object(app, 'Departures') as departures, \
+                patch.object(app, 'SharedAlbums'), \
                 patch.object(app.threading, 'Thread', side_effect=threads), \
                 patch.object(app.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(app.os.path, 'exists', return_value=True):

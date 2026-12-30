@@ -15,7 +15,8 @@ class ScreenTransitionTests(unittest.TestCase):
 
     def test_playback_start_only_switches_idle(self):
         for mode, expected in [(Mode.IDLE, Mode.SPECTRUM), (Mode.SPECTRUM, Mode.SPECTRUM),
-                               (Mode.PHOTOS, Mode.PHOTOS), (Mode.DEPARTURES, Mode.DEPARTURES)]:
+                               (Mode.PHOTOS, Mode.PHOTOS), (Mode.DEPARTURES, Mode.DEPARTURES),
+                               (Mode.ALBUMS, Mode.ALBUMS)]:
             state = DisplayState(100, mode=mode)
             state.tick(101, 101)
             self.assertEqual(state.mode, expected)
@@ -38,13 +39,16 @@ class ScreenTransitionTests(unittest.TestCase):
         state.cycle(102)
         self.assertEqual(state.mode, Mode.DEPARTURES)
         state.cycle(102.5)
+        self.assertEqual(state.mode, Mode.ALBUMS)
+        state.cycle(102.6)
         self.assertEqual(state.mode, Mode.IDLE)
         state.tick(103, 103)
         self.assertEqual(state.mode, Mode.IDLE)
-        state.tick(132.5, 132.5)
+        state.tick(132.6, 132.6)
         self.assertEqual(state.mode, Mode.PHOTOS)
         state.cycle(133)
         state.cycle(133.5)
+        state.cycle(133.6)
         state.tick(134, 132)  # detect silence before a fresh playback start
         state.tick(135, 135)
         self.assertEqual(state.mode, Mode.SPECTRUM)

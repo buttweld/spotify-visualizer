@@ -302,7 +302,7 @@ class TVPower:
         if playing or egg:
             self.last_input = now
         if ((self.visible or self.tv_selected) and settings.idle_timeout > 0 and not playing and not egg
-                and mode in (Mode.IDLE, Mode.PHOTOS, Mode.DEPARTURES)
+                and mode in (Mode.IDLE, Mode.PHOTOS, Mode.DEPARTURES, Mode.ALBUMS)
                 and now-self.last_input >= settings.idle_timeout):
             self.standby('inactivity')
         if self.visible and not self._visibility:

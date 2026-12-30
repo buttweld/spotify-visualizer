@@ -11,7 +11,7 @@ class Output:
     def __init__(self, screen, sizes=None):
         self.screen = screen
         self.size = tuple(screen.get_screen_size())
-        self.plane = Plane(screen, sizes or (c.IDLE_SIZE, c.SPECTRUM_SIZE, c.PHOTOS_SIZE, c.DEPARTURES_SIZE))
+        self.plane = Plane(screen, sizes or (c.IDLE_SIZE, c.SPECTRUM_SIZE, c.PHOTOS_SIZE, c.DEPARTURES_SIZE, c.ALBUMS_SIZE))
         self.enabled = True
         self._source = None
         self._frames = 0

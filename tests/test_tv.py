@@ -186,7 +186,7 @@ class PowerTests(unittest.TestCase):
         self.assertEqual(power.tick(1, NOW, Mode.PHOTOS, True, TVSettings()), ())
 
     def test_idle_shutdown_is_limited_to_requested_modes_and_user_input_resets_it(self):
-        for mode in (Mode.IDLE, Mode.PHOTOS, Mode.DEPARTURES):
+        for mode in (Mode.IDLE, Mode.PHOTOS, Mode.DEPARTURES, Mode.ALBUMS):
             power = self.ready()
             self.assertEqual(power.tick(1799, NOW, mode, False, TVSettings()), ())
             power.user_input(1799)
